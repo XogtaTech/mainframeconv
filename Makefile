@@ -11,6 +11,7 @@ all: check build
 BINARY  := mainframeconv
 PKG     := ./cmd/mainframeconv
 DIST    := dist
+BINDIR  := dist/bin
 VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
 LDFLAGS := -s -w -X main.version=$(VERSION)
 GOFLAGS := -trimpath
@@ -38,22 +39,28 @@ PLATFORMS ?= \
 build:
 	CGO_ENABLED=0 go build $(GOFLAGS) -ldflags '$(LDFLAGS)' -o $(BINARY) $(PKG)
 
-## build-all: compile every platform in PLATFORMS (no packaging)
-# The fast check that the release matrix still builds, and the thing to run
-# after any dependency change: a transitive dep that drops a platform — AIX is
-# the fragile one — fails here instead of halfway through a release.
+## build-all: a binary for every platform in PLATFORMS, unpackaged, in dist/bin/
+# Plain executables rather than the archives `release` builds, for when you want
+# to scp one to a box and run it. It doubles as the check that the release
+# matrix still builds — a transitive dependency that drops a platform, AIX being
+# the fragile one, fails here with a non-zero exit instead of halfway through a
+# release.
 build-all:
+	@mkdir -p $(BINDIR)
 	@fail=; \
 	for p in $(PLATFORMS); do \
-		os=$${p%/*}; arch=$${p#*/}; \
-		if CGO_ENABLED=0 GOOS=$$os GOARCH=$$arch go build $(GOFLAGS) -ldflags '$(LDFLAGS)' -o /dev/null $(PKG) 2>/tmp/mfc-build-$$os-$$arch.err; then \
-			printf "  ok    %s\n" "$$p"; \
+		os=$${p%/*}; arch=$${p#*/}; ext=; \
+		if [ "$$os" = windows ]; then ext=.exe; fi; \
+		out=$(BINDIR)/$(BINARY)_$${os}_$${arch}$$ext; \
+		if CGO_ENABLED=0 GOOS=$$os GOARCH=$$arch go build $(GOFLAGS) -ldflags '$(LDFLAGS)' -o $$out $(PKG) 2>/tmp/mfc-build-$$os-$$arch.err; then \
+			printf "  ok    %-18s %s\n" "$$p" "$$out"; \
 		else \
 			printf "  FAIL  %s\n" "$$p"; sed 's/^/        /' /tmp/mfc-build-$$os-$$arch.err | head -3; fail=1; \
 		fi; \
 		rm -f /tmp/mfc-build-$$os-$$arch.err; \
 	done; \
 	test -z "$$fail" || { echo "build-all: at least one platform does not build"; exit 1; }
+	@echo "binaries in $(BINDIR)/:" && ls -1 $(BINDIR)
 
 ## test: run this module's tests
 test:
