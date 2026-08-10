@@ -44,8 +44,6 @@ github.com/stretchr/testify v1.7.1/go.mod h1:6Fq8oRcR53rry900zMqJjRRixrwX3KX962/
 github.com/stretchr/testify v1.7.5/go.mod h1:yNjHg4UonilssWZ8iaSj1OCr/vHnekPRkoO+kdMU+MU=
 github.com/stretchr/testify v1.9.0 h1:HtqpIVDClZ4nwg75+f6Lvsy/wHu+3BoSGCbBAcpTsTg=
 github.com/stretchr/testify v1.9.0/go.mod h1:r2ic/lqez/lEtzL7wO/rwa5dbSLXVDPFyf8C91i36aY=
-github.com/xogtatech/gomainframe v1.0.1 h1:JMbkzmZ+GeG2xzzSmqAkTCqHqPY238stPTIAk7bIIyk=
-github.com/xogtatech/gomainframe v1.0.1/go.mod h1:8OYgB4KE2D82L4ct0FXmRTAqGIgvDb7QuHwPyadn1/4=
 github.com/xogtatech/gomainframe v1.0.2 h1:ERLdtE1rOQSFoa9Lw57/OsFeXEG6WHD9f1xwS4ZZ1+4=
 github.com/xogtatech/gomainframe v1.0.2/go.mod h1:8OYgB4KE2D82L4ct0FXmRTAqGIgvDb7QuHwPyadn1/4=
 github.com/xyproto/randomstring v1.0.5 h1:YtlWPoRdgMu3NZtP45drfy1GKoojuR7hmRcnhZqKjWU=
