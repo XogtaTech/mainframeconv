@@ -19,17 +19,41 @@ GOFLAGS := -trimpath
 # Linux is ppc64le (little-endian), ppc64 is big-endian; AIX is a distinct OS
 # (XCOFF, not ELF) so aix/ppc64 is a separate target that linux/ppc64 does NOT
 # cover. AIX runs only on POWER; Windows and macOS have no PowerPC/AIX target.
+#
+# aix/ppc64 needs github.com/apache/thrift >= v0.22.0, a transitive dependency
+# of arrow-go and therefore of every Parquet write. Up to v0.21.0 thrift calls
+# syscall.MSG_DONTWAIT under a plain !windows build tag, and AIX does not define
+# it, so the whole binary fails to link for AIX — Parquet included. Nothing in
+# this repository imports thrift directly, so a dependency change can quietly
+# take AIX away again: `make build-all` is what catches that.
 PLATFORMS ?= \
 	linux/amd64 linux/arm64 linux/ppc64le linux/ppc64 \
 	aix/ppc64 \
 	windows/amd64 windows/arm64 \
 	darwin/amd64 darwin/arm64
 
-.PHONY: all build test check test-all clean release checksums dist-clean list-platforms help
+.PHONY: all build build-all test check test-all clean release checksums dist-clean list-platforms help
 
 ## build: static binary for the host platform
 build:
 	CGO_ENABLED=0 go build $(GOFLAGS) -ldflags '$(LDFLAGS)' -o $(BINARY) $(PKG)
+
+## build-all: compile every platform in PLATFORMS (no packaging)
+# The fast check that the release matrix still builds, and the thing to run
+# after any dependency change: a transitive dep that drops a platform — AIX is
+# the fragile one — fails here instead of halfway through a release.
+build-all:
+	@fail=; \
+	for p in $(PLATFORMS); do \
+		os=$${p%/*}; arch=$${p#*/}; \
+		if CGO_ENABLED=0 GOOS=$$os GOARCH=$$arch go build $(GOFLAGS) -ldflags '$(LDFLAGS)' -o /dev/null $(PKG) 2>/tmp/mfc-build-$$os-$$arch.err; then \
+			printf "  ok    %s\n" "$$p"; \
+		else \
+			printf "  FAIL  %s\n" "$$p"; sed 's/^/        /' /tmp/mfc-build-$$os-$$arch.err | head -3; fail=1; \
+		fi; \
+		rm -f /tmp/mfc-build-$$os-$$arch.err; \
+	done; \
+	test -z "$$fail" || { echo "build-all: at least one platform does not build"; exit 1; }
 
 ## test: run this module's tests
 test:
