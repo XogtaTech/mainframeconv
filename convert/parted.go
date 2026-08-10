@@ -8,9 +8,9 @@ import (
 
 	"bitbucket.agile.bns/scm/gcfoi/mainframeconv/config"
 	"bitbucket.agile.bns/scm/gcfoi/mainframeconv/parquetw"
-	"github.com/XogtaTech/gomainframe/copybook"
-	"github.com/XogtaTech/gomainframe/encoding"
-	"github.com/XogtaTech/gomainframe/reader"
+	"github.com/xogtatech/gomainframe/copybook"
+	"github.com/xogtatech/gomainframe/encoding"
+	"github.com/xogtatech/gomainframe/reader"
 )
 
 // codePageFor resolves the decoder code page from config (EBCDIC by default, or

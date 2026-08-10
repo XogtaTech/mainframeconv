@@ -12,7 +12,7 @@ import (
 	"encoding/binary"
 	"fmt"
 
-	"github.com/XogtaTech/gomainframe/reader"
+	"github.com/xogtatech/gomainframe/reader"
 )
 
 // Build returns the byte offset at which each record begins (including any

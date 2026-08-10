@@ -585,13 +585,13 @@ If you want the values rather than a file, skip mainframeconv and use the decode
 library directly. It has no Arrow or Avro dependency:
 
 ```go
-import "github.com/XogtaTech/gomainframe/canon"
+import "github.com/xogtatech/gomainframe/canon"
 
 rows, err := canon.DecodeFile(copybookText, ebcdicBytes, canon.Default())
 // rows is []map[string]any — send it to a database, Kafka, or your own structs.
 ```
 
-See the [gomainframe documentation](https://pkg.go.dev/github.com/XogtaTech/gomainframe).
+See the [gomainframe documentation](https://pkg.go.dev/github.com/xogtatech/gomainframe).
 
 ---
 

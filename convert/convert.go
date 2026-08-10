@@ -14,11 +14,11 @@ import (
 
 	"bitbucket.agile.bns/scm/gcfoi/mainframeconv/config"
 	"bitbucket.agile.bns/scm/gcfoi/mainframeconv/parquetw"
-	"github.com/XogtaTech/gomainframe/copybook"
-	"github.com/XogtaTech/gomainframe/db2"
-	"github.com/XogtaTech/gomainframe/encoding"
-	"github.com/XogtaTech/gomainframe/lenfield"
-	"github.com/XogtaTech/gomainframe/reader"
+	"github.com/xogtatech/gomainframe/copybook"
+	"github.com/xogtatech/gomainframe/db2"
+	"github.com/xogtatech/gomainframe/encoding"
+	"github.com/xogtatech/gomainframe/lenfield"
+	"github.com/xogtatech/gomainframe/reader"
 )
 
 // createOutput creates (or truncates) an output file with 0640 permissions:

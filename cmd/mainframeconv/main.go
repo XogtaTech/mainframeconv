@@ -29,7 +29,7 @@ import (
 
 	"bitbucket.agile.bns/scm/gcfoi/mainframeconv/config"
 	"bitbucket.agile.bns/scm/gcfoi/mainframeconv/convert"
-	"github.com/XogtaTech/gomainframe/canon"
+	"github.com/xogtatech/gomainframe/canon"
 )
 
 type optionFlags map[string]string

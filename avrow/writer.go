@@ -8,9 +8,9 @@ import (
 
 	"github.com/linkedin/goavro/v2"
 
-	"github.com/XogtaTech/gomainframe/canon"
-	"github.com/XogtaTech/gomainframe/copybook"
-	"github.com/XogtaTech/gomainframe/encoding"
+	"github.com/xogtatech/gomainframe/canon"
+	"github.com/xogtatech/gomainframe/copybook"
+	"github.com/xogtatech/gomainframe/encoding"
 )
 
 // Writer streams decoded records into an Avro Object Container File.

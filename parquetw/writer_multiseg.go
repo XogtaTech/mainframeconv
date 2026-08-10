@@ -4,7 +4,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/XogtaTech/gomainframe/copybook"
+	"github.com/xogtatech/gomainframe/copybook"
 )
 
 func findChildW(root *copybook.Node, name string) *copybook.Node {

@@ -5,7 +5,7 @@ import (
 
 	"github.com/apache/arrow-go/v18/arrow"
 
-	"github.com/XogtaTech/gomainframe/copybook"
+	"github.com/xogtatech/gomainframe/copybook"
 )
 
 // BuildSchema maps the children of the root record node to an Arrow schema.

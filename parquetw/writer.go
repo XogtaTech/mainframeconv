@@ -15,10 +15,10 @@ import (
 	"github.com/apache/arrow-go/v18/parquet/compress"
 	"github.com/apache/arrow-go/v18/parquet/pqarrow"
 
-	"github.com/XogtaTech/gomainframe/canon"
-	"github.com/XogtaTech/gomainframe/copybook"
-	"github.com/XogtaTech/gomainframe/decode"
-	"github.com/XogtaTech/gomainframe/encoding"
+	"github.com/xogtatech/gomainframe/canon"
+	"github.com/xogtatech/gomainframe/copybook"
+	"github.com/xogtatech/gomainframe/decode"
+	"github.com/xogtatech/gomainframe/encoding"
 )
 
 // Writer decodes fixed-layout records and streams them to a Parquet file in

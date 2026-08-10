@@ -12,7 +12,7 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/XogtaTech/gomainframe/copybook"
+	"github.com/xogtatech/gomainframe/copybook"
 )
 
 // avroKind is what a decoded value has to be converted into, and which union

@@ -13,9 +13,9 @@ import (
 	"bitbucket.agile.bns/scm/gcfoi/mainframeconv/avrow"
 	"bitbucket.agile.bns/scm/gcfoi/mainframeconv/config"
 	"bitbucket.agile.bns/scm/gcfoi/mainframeconv/parquetw"
-	"github.com/XogtaTech/gomainframe/canon"
-	"github.com/XogtaTech/gomainframe/copybook"
-	"github.com/XogtaTech/gomainframe/encoding"
+	"github.com/xogtatech/gomainframe/canon"
+	"github.com/xogtatech/gomainframe/copybook"
+	"github.com/xogtatech/gomainframe/encoding"
 )
 
 // Sink consumes raw mainframe records and writes them in some output format.

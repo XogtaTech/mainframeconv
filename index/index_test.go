@@ -4,7 +4,7 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/XogtaTech/gomainframe/reader"
+	"github.com/xogtatech/gomainframe/reader"
 )
 
 // framed builds an RDW stream whose records have the given payload lengths.

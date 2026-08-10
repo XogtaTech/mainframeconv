@@ -6,8 +6,8 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/XogtaTech/gomainframe/copybook"
-	"github.com/XogtaTech/gomainframe/reader"
+	"github.com/xogtatech/gomainframe/copybook"
+	"github.com/xogtatech/gomainframe/reader"
 )
 
 // writeTemp puts data in a temp file and returns its path and size.

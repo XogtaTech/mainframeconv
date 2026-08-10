@@ -36,7 +36,7 @@ A standalone Go package. Three direct dependencies, each doing one job:
 
 | Dependency | Purpose | Licence |
 | --- | --- | --- |
-| `github.com/XogtaTech/gomainframe` | the decode engine — copybook parsing, EBCDIC/DBCS code pages, packed/zoned/binary/HFP/DECFLOAT numerics, DB2 UNLOAD schemas, record framing | Apache-2.0 |
+| `github.com/xogtatech/gomainframe` | the decode engine — copybook parsing, EBCDIC/DBCS code pages, packed/zoned/binary/HFP/DECFLOAT numerics, DB2 UNLOAD schemas, record framing | Apache-2.0 |
 | `github.com/apache/arrow-go/v18` | Parquet writer | Apache-2.0 |
 | `github.com/linkedin/goavro/v2` | Avro Object Container File writer | Apache-2.0 |
 
