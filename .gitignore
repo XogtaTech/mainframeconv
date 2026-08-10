@@ -1,0 +1,13 @@
+# build output
+/mainframeconv
+/dist/
+*.exe
+
+# conversion artefacts
+*.parquet
+*.avro
+
+# go tooling
+*.test
+*.out
+coverage.*

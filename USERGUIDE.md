@@ -1,0 +1,642 @@
+# mainframeconv — User Guide
+
+You have an EBCDIC file from a mainframe and a copybook that describes it. This
+guide takes you from there to a Parquet, Avro or CSV file, then extends the same
+path to DB2 UNLOAD extracts.
+
+Read it in order the first time. Each section builds on the one before.
+
+---
+
+## Contents
+
+1. [Before you start](#1-before-you-start) — what you need in hand
+2. [Your first conversion](#2-your-first-conversion)
+3. [Getting the record format right](#3-getting-the-record-format-right)
+4. [Getting the code page right](#4-getting-the-code-page-right)
+5. [Choosing an output format](#5-choosing-an-output-format)
+6. [Copybooks that need more than the defaults](#6-copybooks-that-need-more-than-the-defaults)
+7. [When records go wrong](#7-when-records-go-wrong)
+8. [Large files](#8-large-files)
+8a. [Getting the data off the mainframe](#8a-getting-the-data-off-the-mainframe)
+9. [DB2 UNLOAD extracts](#9-db2-unload-extracts)
+10. [Using it as a Go library](#10-using-it-as-a-go-library)
+11. [Troubleshooting](#11-troubleshooting)
+
+---
+
+## 1. Before you start
+
+Four things determine whether a conversion is correct. Two you usually know, two
+you often have to ask for:
+
+| | What it is | How to find out |
+| --- | --- | --- |
+| **Copybook** | the COBOL layout | ships with the extract, or from the application team |
+| **Data file** | the EBCDIC bytes | **must be transferred in binary** — see below |
+| **Record format** | fixed, RDW, or BDW | the JCL that wrote it, or §3 |
+| **Code page** | which EBCDIC variant | the originating region, or §4 |
+
+> **The single most common cause of garbage output is an FTP transfer in text
+> mode.** That silently converts EBCDIC to ASCII, mangles the packed-decimal and
+> binary fields, and often rewrites line endings. Always transfer with `binary`
+> (or `quote type i`) and confirm the byte count matches the mainframe's.
+
+Install:
+
+```bash
+go build ./cmd/mainframeconv     # or: make build
+```
+
+---
+
+## 2. Your first conversion
+
+Start by checking that the copybook parses and see what record length it implies:
+
+```bash
+mainframeconv -copybook customer.cpy -reclen-only
+```
+
+```
+record length: 33 bytes
+```
+
+If your file size divides evenly by that number, you have a fixed-length file
+and the defaults will work:
+
+```bash
+ls -l customer.dat        # 99 bytes -> 99 / 33 = 3 records
+```
+
+Convert it:
+
+```bash
+mainframeconv -copybook customer.cpy -data customer.dat -out customer.parquet
+```
+
+```
+wrote 3 records to customer.parquet
+```
+
+**Before trusting it, look at the values.** `-emit json` decodes to the terminal
+without writing a file:
+
+```bash
+mainframeconv -copybook customer.cpy -data customer.dat -emit json
+```
+
+```json
+[
+  {
+    "cust_id": 42,
+    "cust_name": "ACME TOOLS",
+    "balance": "1234.56",
+    "txn_count": 12,
+    "status_flag": "A"
+  },
+  ...
+]
+```
+
+Names should be readable, numbers should be plausible, and amounts should have
+the decimal point in the right place. If names look like `ÁÃÔÅ` you have the
+wrong code page (§4). If every field is shifted, the record format or record
+length is wrong (§3).
+
+---
+
+## 3. Getting the record format right
+
+Three formats cover almost everything.
+
+### Fixed (FB) — the default
+
+Every record is the same length, with no descriptors. This is right when the
+file size is an exact multiple of the copybook's record length.
+
+```bash
+mainframeconv -copybook cust.cpy -data cust.dat -out cust.parquet
+```
+
+Override the length when the copybook and the file disagree — a trailing FILLER
+that was never written, for instance:
+
+```bash
+mainframeconv -copybook cust.cpy -data cust.dat -out cust.parquet -reclen 80
+```
+
+### RDW (V / VB deblocked)
+
+Each record is preceded by a 4-byte Record Descriptor Word holding its length.
+Use this when the file size is *not* a multiple of the record length and the
+first two bytes look like a small number.
+
+```bash
+mainframeconv -copybook cust.cpy -data cust.dat -out cust.parquet -format rdw
+```
+
+Real extracts vary in how the RDW is written. If `-format rdw` fails, try:
+
+```bash
+-O is_rdw_big_endian=false        # little-endian length
+-O rdw_adjustment=-4              # length excludes the descriptor
+-O is_rdw_part_of_record_length=false
+```
+
+### BDW (VB blocked)
+
+Blocks of records, each block prefixed by a Block Descriptor Word and each
+record inside it by an RDW.
+
+```bash
+mainframeconv -copybook cust.cpy -data cust.dat -out cust.parquet -format bdw
+```
+
+### Spanned records (VS / VBS)
+
+Handled automatically. Byte 2 of each RDW carries the segment code, and segments
+of one logical record are reassembled — including across block boundaries. If
+your extract uses that byte for something else, disable it with
+`-O ignore_spanned_flag=true`.
+
+### Compressed input
+
+A gzipped file is detected and decompressed transparently. No flag needed.
+
+---
+
+## 4. Getting the code page right
+
+The code page decides how bytes become characters. It does **not** affect
+numbers — packed, zoned and binary fields decode identically under any EBCDIC
+page — so wrong-looking text with correct-looking numbers is a code-page
+problem, not a layout problem.
+
+| Region | Code page |
+| --- | --- |
+| US / Canada (default) | `cp037` |
+| International / Latin-1 | `cp500` |
+| UK | `cp285` |
+| Germany / Austria | `cp273` |
+| France | `cp297` |
+| Nordic | `cp277`, `cp278` |
+| Italy, Spain | `cp280`, `cp284` |
+| Iceland | `cp871` |
+| Unix System Services (z/OS) | `cp1047` |
+| Euro variants of the above | `cp1140`–`cp1149` |
+
+```bash
+mainframeconv -copybook cust.cpy -data cust.dat -out cust.parquet -codepage cp285
+```
+
+Different fields in different pages — a name in one, a description in another:
+
+```bash
+-O field_code_page.cust_name=cp285
+```
+
+Currency symbols are the giveaway: `£` appearing as `$` means cp037 where cp285
+was needed.
+
+---
+
+## 5. Choosing an output format
+
+```bash
+-output-format parquet | avro | csv | json | jsonl
+```
+
+| Format | Groups / OCCURS | Use it when |
+| --- | --- | --- |
+| `parquet` *(default)* | native | analytics, Spark/Trino/Databricks, large volumes |
+| `avro` | native | streaming, schema registries, row-by-row consumers |
+| `csv` | **refused** | flat copybooks only, for spreadsheets or legacy loaders |
+| `jsonl` | native | one JSON object per line; good for inspection and pipelines |
+| `json` | native | a single array; small extracts only |
+
+### Why CSV refuses nested data
+
+A copybook with a group item or an `OCCURS` array has no faithful CSV form.
+mainframeconv rejects it **before writing anything**, naming each offending
+field:
+
+```
+convert: output_format=csv cannot represent this copybook, because CSV rows are flat.
+
+  OCCURS arrays (1): cust_codes
+  group items (1): cust_address
+
+  Use output_format=parquet or avro, which model groups and arrays natively,
+  or output_format=jsonl for a flat file that keeps the structure.
+
+  If a lossy CSV really is what you want, set csv_flatten_nested=true: each
+  nested field is then JSON-encoded into a single cell.
+```
+
+The alternative — silently writing `{"city":"TORONTO","zip":90210}` into one
+cell — looks like it worked and becomes an opaque string column downstream.
+
+### Decimals
+
+Scaled numerics are carried as exact decimals end to end: `Decimal128` in
+Parquet, the `decimal` logical type in Avro, exact digits in CSV and JSON. No
+value passes through a float, so `305039325767626.76` stays itself rather than
+becoming `...626.75`.
+
+### Compression
+
+```bash
+-compression snappy | zstd | gzip | none      # parquet
+-compression snappy | deflate | zstd | none   # avro
+```
+
+---
+
+## 6. Copybooks that need more than the defaults
+
+### Several record layouts in one copybook
+
+Header / detail / trailer members are normal. mainframeconv will not guess:
+
+```
+canon: this copybook declares 3 record layouts (CLI-HEADER, CLI-DETAIL,
+CLI-TRAILER); set RecordName to decode one of them, or RecordSelector to
+dispatch each record to a layout by a discriminator field
+```
+
+Convert one layout:
+
+```bash
+mainframeconv -copybook cli.cpy -data cli.dat -out detail.parquet \
+              -O record_name=CLI-DETAIL
+```
+
+Run it once per layout to get one file per record type:
+
+```bash
+for r in CLI-HEADER CLI-DETAIL CLI-TRAILER; do
+  mainframeconv -copybook cli.cpy -data cli.dat -out "$r.parquet" -record-name "$r"
+done
+```
+
+Note what this does **not** do: each run applies its layout to *every* record in
+the file, including the ones belonging to the other layouts. Filter afterwards on
+the record-type column, or use the library, which can dispatch each record to its
+own layout in a single pass:
+
+```go
+opt := canon.Default()
+opt.RecordSelector = &canon.RecordSelector{
+    Offset: 0, Length: 2,
+    Map: map[string]string{
+        "01": "CLI-HEADER", "02": "CLI-DETAIL", "99": "CLI-TRAILER",
+    },
+}
+rows, err := canon.DecodeFile(copybookText, data, opt)
+```
+
+Single-pass dispatch produces rows with different shapes, which suits a
+schema-less sink (JSON, a database, your own structs) but not one file with one
+Parquet or Avro schema — hence the CLI's one-layout-per-run model.
+
+### OCCURS DEPENDING ON
+
+Handled automatically: the array is sized from its counter field, per record. To
+use the declared maximum instead and keep every record the same length:
+
+```bash
+-O variable_size_occurs=false
+```
+
+### REDEFINES
+
+Every view is emitted by default. When a record-type field says which view is
+live, select it:
+
+```bash
+-O segment_field=REC-TYPE -O redefine_segment_id_map.PERSON=P \
+                          -O redefine_segment_id_map.COMPANY=C
+```
+
+### FILLERs
+
+Kept by default, renamed `filler_1`, `filler_2`, …. Drop them:
+
+```bash
+-O drop_value_fillers=true -O drop_group_fillers=true
+```
+
+### Free-format copybooks
+
+Line format is detected automatically. Force it if a copybook is unusual:
+
+```bash
+-O copybook_format=free      # or: fixed
+```
+
+---
+
+## 7. When records go wrong
+
+Real extracts contain bad records. Choose deliberately.
+
+**Default — stop at the first bad record.** Nothing is written and no partial
+output file is left behind:
+
+```
+conversion failed after 0 records: writing record 2:
+  canon: field "BALANCE" (offset 25, 5 bytes): decode: invalid packed nibble 0xC
+```
+
+The error names the field, its offset and its width, which is usually enough to
+identify a layout mismatch.
+
+**Null the field that failed and keep the record** — recommended when you expect
+sporadic bad data:
+
+```bash
+-O on_field_error=null
+```
+
+Add `-O corrupt_fields=true` for a `_corrupt_fields` column listing what was
+nulled in each record, so the damage is auditable rather than invisible.
+
+**Skip the whole record** — row-oriented formats only:
+
+```bash
+mainframeconv ... -output-format jsonl -O on_record_error=skip
+```
+
+This is **not available for Parquet**, and the tool says so rather than
+producing misaligned columns:
+
+```
+convert: on_record_error=skip cannot be used with output_format=parquet — a
+partially decoded row cannot be removed from a columnar writer without
+misaligning every following value.
+  Use on_field_error=null to null just the field that failed and keep the
+  record, or choose a row-oriented output_format (avro, jsonl, csv).
+```
+
+**Records shorter than the layout** — a V-file that omits trailing optional
+fields:
+
+```bash
+-O on_short=null     # missing trailing fields become null
+-O on_short=pad      # treat the record as space-padded
+```
+
+---
+
+## 8. Large files
+
+### Parallel shards, one command
+
+```bash
+mainframeconv -copybook cust.cpy -data big.dat -out outdir/ -shards 8
+```
+
+Writes `outdir/part-00000.parquet` … `part-00007.parquet`, decoded in parallel.
+
+Sharding is used only when it is safe — fixed/RDW/BDW framing, uncompressed
+input, no `record_length_field`, no ODO, and no cross-record state such as
+`generate_record_id`. Otherwise it silently falls back to one part file, which
+is correct but not faster.
+
+### Size-bounded parts
+
+```bash
+mainframeconv -copybook cust.cpy -data big.dat -out outdir/ -target-part-mb 256
+```
+
+### External orchestration
+
+Run the binary once per shard, on different machines if you like:
+
+```bash
+mainframeconv -copybook cust.cpy -data big.dat -out part-3.parquet -index-slice 3/8
+```
+
+---
+
+## 8a. Getting the data off the mainframe
+
+mainframeconv converts bytes; it does not move them. Any transport that delivers
+the dataset unaltered will do — the requirement is only that it is **binary**,
+byte-for-byte, with no EBCDIC→ASCII translation and no record reformatting.
+
+Managed file transfer (Connect:Direct, MQ FTE and similar) is one option and is
+often mandated in regulated environments for audit and non-repudiation. Where it
+is not, these all work:
+
+| Transport | Notes |
+| --- | --- |
+| **Zowe CLI** (`zowe files download data-set --binary`) | over z/OSMF REST; no MFT product needed |
+| **z/OSMF REST** (`GET /zosmf/restfiles/ds/<dsn>`, `X-IBM-Data-Type: binary`) | plain HTTPS; scriptable from anything |
+| **SFTP / FTPS from z/OS** | Co:Z or OpenSSH for z/OS; must be binary mode |
+| **z/OS NFS server** | mount the dataset and read it directly |
+| **Object storage** | some sites write extracts straight to S3/ADLS from the LPAR |
+
+> If your organisation mandates a particular transfer product for control
+> reasons, that is a governance decision, not a technical one. Route the change
+> through whoever owns the control rather than around it — mainframeconv works
+> the same either way.
+
+### Converting straight from a pipe
+
+`-data -` reads stdin and `-out -` writes stdout, so the extract never has to be
+staged on local disk:
+
+```bash
+# Zowe straight into Parquet
+zowe files download data-set "PROD.CUST.EXTRACT" --binary --stdout \
+  | mainframeconv -copybook cust.cpy -data - -out cust.parquet
+
+# z/OSMF REST, no local file at either end
+curl -sk -H "X-IBM-Data-Type: binary" \
+     "https://zosmf.host:443/zosmf/restfiles/ds/PROD.CUST.EXTRACT" \
+  | mainframeconv -copybook cust.cpy -data - -out - -output-format jsonl \
+  | your-loader
+```
+
+Gzipped streams are decompressed transparently, so a compressed transfer needs
+no extra step:
+
+```bash
+sftp mainframe:/extract.dat.gz | mainframeconv -copybook cust.cpy -data - -out cust.parquet
+```
+
+This works for DB2 UNLOAD too — swap `-copybook` for `-loadcard`.
+
+**Sharding needs a real file.** `-shards`, `-byte-range`, `-index-slice` and
+`-target-part-mb` all seek, so they are refused on a pipe rather than silently
+degrading to one sequential pass:
+
+```
+error: -shards needs a seekable file, not a pipe
+```
+
+Stage the file first if you need parallelism.
+
+---
+
+## 9. DB2 UNLOAD extracts
+
+A DB2 UNLOAD carries no copybook. Its schema is the **LOAD control card** that
+DB2 generates alongside the data — the `SYSPUNCH` output. It gives absolute
+field positions, so no record length has to be derived:
+
+```
+LOAD DATA INDDN SYSREC LOG NO
+INTO TABLE SCHEMA.CUSTOMER
+(
+  ACCT_ID    POSITION(1:4)   INTEGER
+, REGION     POSITION(5:6)   SMALLINT
+, CUST_NAME  POSITION(7:26)  CHAR(20)
+, BALANCE    POSITION(27:33) DECIMAL(13,2)
+, RATE       POSITION(34:41) FLOAT
+, STATUS     POSITION(42:42) CHAR(1) NULLIF(42)=X'FF'
+)
+```
+
+Everything from the previous sections applies unchanged — swap `-copybook` for
+`-loadcard`:
+
+```bash
+mainframeconv -loadcard customer.ctl -data customer.dat -out customer.parquet
+mainframeconv -loadcard customer.ctl -data customer.dat -out customer.avro  -output-format avro
+mainframeconv -loadcard customer.ctl -data customer.dat -out customer.jsonl -output-format jsonl
+```
+
+```json
+{"acct_id":42,"region":1,"cust_name":"ACME TOOLS","balance":"1234.56",
+ "rate":3.5,"status":"A","open_date":"2021-03-14","fee":"12.50",
+ "last_ts":"2021-03-14-09.30.00.000000","bignum":"1234567890.12345","note":"priority"}
+```
+
+### What the LOAD card path handles
+
+| DB2 type | Decoded as |
+| --- | --- |
+| `SMALLINT`, `INTEGER`, `BIGINT` | binary integers |
+| `DECIMAL(p,s)` | packed decimal, exact |
+| `DECIMAL EXTERNAL`, `DECIMAL ZONED` | zoned decimal text |
+| `INTEGER EXTERNAL` and friends | zoned decimal text |
+| `FLOAT`, `DOUBLE`, `REAL` | IEEE, or IBM HFP with `-O floating_point_format=ibm` |
+| `DECFLOAT`, `DECFLOAT(34)` | exact decimal string (34 digits) |
+| `CHAR(n)`, `VARCHAR` | text; VARCHAR reads its 2-byte length prefix |
+| `GRAPHIC`, `VARGRAPHIC` | double-byte |
+| `DATE`, `TIME`, `TIMESTAMP` | fixed EBCDIC text, as unloaded |
+| `NULLIF(pos)=X'hh'` | a real null in the output |
+
+### Two things to watch
+
+**Null indicators.** `NULLIF(42)=X'FF'` means byte 42 flags the column as null.
+Those become genuine nulls — `null` in Avro and JSON, an empty cell in CSV — not
+zeros or blanks. Make sure the UNLOAD job actually emitted the indicator bytes;
+if the card declares them and the data lacks them, every field after the first
+indicator shifts.
+
+**Floating point.** DB2 on z/OS historically unloads `FLOAT` as IBM hexadecimal
+floating point, not IEEE. If float columns come out wrong by a factor that looks
+like a power of 16:
+
+```bash
+mainframeconv -loadcard cust.ctl -data cust.dat -out cust.parquet \
+              -O floating_point_format=ibm
+```
+
+---
+
+## 10. Using it as a Go library
+
+### Convert a file
+
+```go
+import (
+    "bitbucket.agile.bns/scm/gcfoi/mainframeconv/config"
+    "bitbucket.agile.bns/scm/gcfoi/mainframeconv/convert"
+)
+
+cfg := config.Default()
+cfg.OutputFormat = "avro"
+
+n, err := convert.RunFilesWithConfig("cust.cpy", "cust.dat", "cust.avro", cfg)
+```
+
+Entry points, all taking the same `config.Config`:
+
+| Function | For |
+| --- | --- |
+| `RunWithConfig(copybook, in, out, cfg)` | streams — `io.Reader` to `io.Writer` |
+| `RunFilesWithConfig(cbPath, dataPath, outPath, cfg)` | files |
+| `RunDB2(loadcard, in, out, cfg)` | DB2 UNLOAD, streams |
+| `RunDB2Files(cardPath, dataPath, outPath, cfg)` | DB2 UNLOAD, files |
+| `RunFilesSharded(cb, data, outDir, cfg, n)` | parallel shards |
+| `RunFilesParted(cb, data, outDir, cfg, mb)` | size-bounded parts |
+| `RunFilesRange(cb, data, out, cfg, start, end)` | one byte range |
+| `RunFilesIndexSlice(cb, data, out, cfg, i, n)` | shard *i* of *n* |
+| `DeriveRecordLength(copybook)` | the record length alone |
+
+### Decode into your own pipeline
+
+If you want the values rather than a file, skip mainframeconv and use the decode
+library directly. It has no Arrow or Avro dependency:
+
+```go
+import "github.com/XogtaTech/gomainframe/canon"
+
+rows, err := canon.DecodeFile(copybookText, ebcdicBytes, canon.Default())
+// rows is []map[string]any — send it to a database, Kafka, or your own structs.
+```
+
+See the [gomainframe documentation](https://pkg.go.dev/github.com/XogtaTech/gomainframe).
+
+---
+
+## 11. Troubleshooting
+
+### Text is unreadable, numbers look fine
+Wrong code page. See §4. If *everything* is unreadable including numbers, the
+file was transferred in text mode — get it again in binary.
+
+### Every field after the first few is shifted
+The layout and the data disagree. In order of likelihood:
+
+1. Wrong record format — try `-format rdw`.
+2. Wrong record length — compare `-reclen-only` against the file size.
+3. A copybook clause was lost. If it is free-format with long lines, try
+   `-O copybook_format=free`.
+4. The copybook is not the one that produced this extract.
+
+### `invalid packed nibble` / `invalid zoned digit nibble`
+The bytes at that offset are not the type the copybook claims. The error names
+the field and its offset — check whether the field before it has the right
+width. Common causes: a `COMP` field whose digit count implies a different size,
+or a missing `SIGN SEPARATE` byte.
+
+### `is not a whole number of N-byte records`
+The file size is not a multiple of the record length. Either the record length
+is wrong, or the file is variable-length (`-format rdw`), or it is truncated.
+
+### `this copybook declares N record layouts`
+Header/detail/trailer in one copybook. See §6 — pick one with
+`-O record_name=`, or decode them all with `record_selector`.
+
+### `output_format=csv cannot represent this copybook`
+The copybook has groups or `OCCURS` arrays. Use `parquet`, `avro` or `jsonl`, or
+accept the lossy form with `-csv-flatten-nested`.
+
+### `on_record_error=skip cannot be used with output_format=parquet`
+Use `-O on_field_error=null` to keep the record with the bad field nulled, or
+switch to `avro`/`jsonl`/`csv`.
+
+### The output file is missing after a failure
+Intentional. A failed conversion removes its output rather than leaving a
+zero-byte or half-written file that a downstream job might pick up as valid.
+
+### Getting help from the error itself
+Most errors name the field, its offset and its width. Combined with
+`-reclen-only` and `-emit json` on a few records, that is usually enough to
+locate a layout mismatch without a hex editor.

@@ -1,0 +1,388 @@
+// Command mainframeconv reads an EBCDIC mainframe data file — described by a
+// COBOL copybook or a DB2 UNLOAD LOAD card — and writes it in the output format
+// you ask for: Parquet, Avro, CSV, JSON or JSONL.
+//
+//	mainframeconv -copybook cust.cpy -data cust.dat -out cust.parquet
+//	mainframeconv -copybook cust.cpy -data cust.dat -out cust.avro -output-format avro
+//	mainframeconv -copybook cust.cpy -data cust.dat -out cust.csv  -output-format csv
+//	mainframeconv -copybook cust.cpy -reclen-only
+//	mainframeconv -copybook c.cpy -data c.dat -out c.parquet \
+//	         -O record_format=V -O is_rdw_big_endian=true -O rdw_adjustment=-4
+//
+// CSV rows are flat, so a copybook containing a group item or an OCCURS array is
+// rejected before anything is written rather than silently flattened; pass
+// -O csv_flatten_nested=true to accept the lossy behaviour deliberately.
+//
+// Options can be given as friendly flags (-codepage, -format, …) or as
+// -O key=value option pairs (repeatable). -O values win on conflict. Recognized
+// options that are not yet implemented cause a clear error unless
+// -allow-unimplemented is set (they are then skipped with a warning).
+package main
+
+import (
+	"encoding/json"
+	"flag"
+	"fmt"
+	"io"
+	"os"
+	"strings"
+
+	"bitbucket.agile.bns/scm/gcfoi/mainframeconv/config"
+	"bitbucket.agile.bns/scm/gcfoi/mainframeconv/convert"
+	"github.com/XogtaTech/gomainframe/canon"
+)
+
+type optionFlags map[string]string
+
+// version is set at build time via -ldflags "-X main.version=<v>"; it defaults
+// to "dev" for plain `go build`.
+var version = "dev"
+
+func (o optionFlags) String() string { return "" }
+func (o optionFlags) Set(kv string) error {
+	i := strings.IndexByte(kv, '=')
+	if i < 0 {
+		return fmt.Errorf("expected key=value, got %q", kv)
+	}
+	o[strings.TrimSpace(kv[:i])] = kv[i+1:]
+	return nil
+}
+
+// streaming reports whether either end of the conversion is a pipe rather than
+// a file. "-" means stdin for -data and stdout for -out, which lets the tool sit
+// in a pipeline behind any transport — z/OSMF, Zowe, SFTP, an object store —
+// without staging the extract on local disk first.
+func streaming(dataPath, outPath string) bool {
+	return dataPath == "-" || outPath == "-"
+}
+
+// runStreaming converts from stdin and/or to stdout. schemaPath is a copybook
+// unless isLoadcard is set, in which case it is a DB2 LOAD control card.
+func runStreaming(schemaPath, dataPath, outPath string, cfg config.Config, isLoadcard bool) (int, error) {
+	schema, err := os.ReadFile(schemaPath)
+	if err != nil {
+		return 0, err
+	}
+
+	in := io.Reader(os.Stdin)
+	if dataPath != "-" {
+		f, err := os.Open(dataPath)
+		if err != nil {
+			return 0, err
+		}
+		defer f.Close()
+		in = f
+	}
+
+	out := io.Writer(os.Stdout)
+	if outPath != "-" {
+		f, err := os.OpenFile(outPath, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o640)
+		if err != nil {
+			return 0, err
+		}
+		defer f.Close()
+		out = f
+	}
+
+	if isLoadcard {
+		return convert.RunDB2(string(schema), in, out, cfg)
+	}
+	return convert.RunWithConfig(string(schema), in, out, cfg)
+}
+
+func main() {
+	copybookPath := flag.String("copybook", "", "path to the COBOL copybook (required)")
+	loadcardPath := flag.String("loadcard", "", "path to a DB2 UNLOAD LOAD control card (schema source, instead of -copybook)")
+	dataPath := flag.String("data", "", "path to the EBCDIC data file, or - to read stdin")
+	outPath := flag.String("out", "", "output file path, - for stdout, or a directory when sharding")
+	reclenOnly := flag.Bool("reclen-only", false, "print the derived fixed record length and exit")
+	emit := flag.String("emit", "parquet", "output mode: parquet | json")
+	allowUnimpl := flag.Bool("allow-unimplemented", false, "skip recognized-but-unimplemented options with a warning instead of erroring")
+	shards := flag.Int("shards", 1, "parallel shards; when >1, -out is a directory of part-*.parquet")
+	byteRange := flag.String("byte-range", "", "convert only byte range START:END (record-aligned) to -out")
+	indexSlice := flag.String("index-slice", "", "convert only shard I/N (0-based) to -out, for external orchestration")
+	targetPartMB := flag.Int("target-part-mb", 0, "when >0, -out is a directory of size-bounded part-*.parquet files")
+
+	// Friendly flags (seed the option map; -O overrides).
+	codepage := flag.String("codepage", "cp037", "EBCDIC code page: cp037 | cp500 | cp1047 | cp1140")
+	format := flag.String("format", "fixed", "record format: fixed | rdw | bdw")
+	reclen := flag.Int("reclen", 0, "fixed record length override (0 = derive)")
+	compression := flag.String("compression", "snappy", "compression: snappy | zstd | gzip | none")
+	outputFormat := flag.String("output-format", "parquet", "output format: parquet | avro | csv | json | jsonl")
+	csvFlatten := flag.Bool("csv-flatten-nested", false, "csv only: JSON-encode nested fields instead of failing")
+	recordName := flag.String("record-name", "", "select one 01-level layout from a copybook that declares several")
+	copybookFormat := flag.String("copybook-format", "", "copybook line format: auto (default) | fixed | free")
+	trim := flag.Bool("trim", true, "trim trailing spaces/NULs on text fields")
+	batch := flag.Int("batch", 8192, "rows per Arrow record batch")
+
+	opts := optionFlags{}
+	flag.Var(&opts, "O", "ingestion option as key=value (repeatable)")
+
+	showVersion := flag.Bool("version", false, "print version and exit")
+
+	flag.Parse()
+
+	if *showVersion {
+		fmt.Printf("mainframeconv %s\n", version)
+		fmt.Println("Copyright 2026 The Bank of Nova Scotia (Scotiabank), Global Corporate Functions")
+		fmt.Println("Authored by Rajesh Veerepalli, Director, Operational Integrations,")
+		fmt.Println("Global Corporate Functions. Apache-2.0.")
+		return
+	}
+
+	if *copybookPath == "" && *loadcardPath == "" {
+		fmt.Fprintln(os.Stderr, "error: -copybook or -loadcard is required")
+		flag.Usage()
+		os.Exit(2)
+	}
+
+	// Seed option map from friendly flags, then let -O win.
+	merged := map[string]string{
+		"ebcdic_code_page":       *codepage,
+		"record_format":          friendlyFormat(*format),
+		"compression":            *compression,
+		"batch":                  fmt.Sprintf("%d", *batch),
+		"string_trimming_policy": trimPolicy(*trim),
+		"output_format":          *outputFormat,
+		"csv_flatten_nested":     fmt.Sprintf("%t", *csvFlatten),
+		"record_name":            *recordName,
+		"copybook_format":        *copybookFormat,
+	}
+	if *reclen > 0 {
+		merged["record_length"] = fmt.Sprintf("%d", *reclen)
+	}
+	for k, v := range opts {
+		merged[k] = v
+	}
+
+	cfg, err := config.FromOptions(merged)
+	if err != nil {
+		fatal(err)
+	}
+
+	// DB2 UNLOAD (LOAD-card schema source) short-circuits the copybook paths.
+	if *loadcardPath != "" {
+		var n int
+		var err error
+		if streaming(*dataPath, *outPath) {
+			n, err = runStreaming(*loadcardPath, *dataPath, *outPath, cfg, true)
+		} else {
+			n, err = convert.RunDB2Files(*loadcardPath, *dataPath, *outPath, cfg)
+		}
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "conversion failed after %d records: %v\n", n, err)
+			os.Exit(1)
+		}
+		fmt.Printf("wrote %d records to %s\n", n, *outPath)
+		return
+	}
+
+	if *reclenOnly {
+		cb, err := os.ReadFile(*copybookPath)
+		if err != nil {
+			fatal(err)
+		}
+		n, err := convert.DeriveRecordLength(string(cb))
+		if err != nil {
+			fatal(err)
+		}
+		fmt.Printf("record length: %d bytes\n", n)
+		return
+	}
+
+	if pending := cfg.Pending(); len(pending) > 0 {
+		if *allowUnimpl {
+			fmt.Fprintf(os.Stderr, "warning: ignoring not-yet-implemented option(s): %s\n", strings.Join(pending, ", "))
+		} else {
+			fatal(cfg.RequireImplemented())
+		}
+	}
+
+	if *emit == "json" {
+		if *dataPath == "" {
+			fmt.Fprintln(os.Stderr, "error: -data is required for -emit json")
+			os.Exit(2)
+		}
+		if err := emitJSON(*copybookPath, *dataPath, cfg); err != nil {
+			fatal(err)
+		}
+		return
+	}
+
+	if *dataPath == "" || *outPath == "" {
+		fmt.Fprintln(os.Stderr, "error: -data and -out are required")
+		os.Exit(2)
+	}
+
+	// A pipe on either end: convert as a stream. Sharding, byte ranges and
+	// parted output all need to seek, so they are rejected rather than silently
+	// falling back to a single sequential pass.
+	if streaming(*dataPath, *outPath) {
+		for flag, set := range map[string]bool{
+			"-shards": *shards > 1, "-byte-range": *byteRange != "",
+			"-index-slice": *indexSlice != "", "-target-part-mb": *targetPartMB > 0,
+		} {
+			if set {
+				fmt.Fprintf(os.Stderr, "error: %s needs a seekable file, not a pipe\n", flag)
+				os.Exit(2)
+			}
+		}
+		n, err := runStreaming(*copybookPath, *dataPath, *outPath, cfg, false)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "conversion failed after %d records: %v\n", n, err)
+			os.Exit(1)
+		}
+		if *outPath != "-" {
+			fmt.Printf("wrote %d records to %s\n", n, *outPath)
+		} else {
+			fmt.Fprintf(os.Stderr, "wrote %d records\n", n)
+		}
+		return
+	}
+
+	if *byteRange != "" {
+		var start, end int64
+		if _, err := fmt.Sscanf(*byteRange, "%d:%d", &start, &end); err != nil {
+			fmt.Fprintf(os.Stderr, "error: -byte-range must be START:END: %v\n", err)
+			os.Exit(2)
+		}
+		n, err := convert.RunFilesRange(*copybookPath, *dataPath, *outPath, cfg, start, end)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "conversion failed after %d records: %v\n", n, err)
+			os.Exit(1)
+		}
+		fmt.Printf("wrote %d records to %s (byte range %s)\n", n, *outPath, *byteRange)
+		return
+	}
+	if *indexSlice != "" {
+		var i, n int
+		if _, err := fmt.Sscanf(*indexSlice, "%d/%d", &i, &n); err != nil {
+			fmt.Fprintf(os.Stderr, "error: -index-slice must be I/N: %v\n", err)
+			os.Exit(2)
+		}
+		got, err := convert.RunFilesIndexSlice(*copybookPath, *dataPath, *outPath, cfg, i, n)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "conversion failed after %d records: %v\n", got, err)
+			os.Exit(1)
+		}
+		fmt.Printf("wrote %d records to %s (slice %s)\n", got, *outPath, *indexSlice)
+		return
+	}
+
+	if *targetPartMB > 0 {
+		cfg.TargetPartMB = *targetPartMB
+	}
+	if cfg.TargetPartMB > 0 {
+		n, err := convert.RunFilesParted(*copybookPath, *dataPath, *outPath, cfg, cfg.TargetPartMB)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "conversion failed after %d records: %v\n", n, err)
+			os.Exit(1)
+		}
+		fmt.Printf("wrote %d records to %s (~%d MB parts)\n", n, *outPath, cfg.TargetPartMB)
+		return
+	}
+
+	if *shards > 1 {
+		n, err := convert.RunFilesSharded(*copybookPath, *dataPath, *outPath, cfg, *shards)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "conversion failed after %d records: %v\n", n, err)
+			os.Exit(1)
+		}
+		fmt.Printf("wrote %d records to %s (sharded)\n", n, *outPath)
+		return
+	}
+
+	n, err := convert.RunFilesWithConfig(*copybookPath, *dataPath, *outPath, cfg)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "conversion failed after %d records: %v\n", n, err)
+		os.Exit(1)
+	}
+	fmt.Printf("wrote %d records to %s\n", n, *outPath)
+}
+
+func friendlyFormat(f string) string {
+	switch strings.ToLower(f) {
+	case "rdw":
+		return "V"
+	case "bdw":
+		return "VB"
+	default:
+		return "F"
+	}
+}
+
+func trimPolicy(trim bool) string {
+	if trim {
+		return "right"
+	}
+	return "none"
+}
+
+func emitJSON(copybookPath, dataPath string, cfg config.Config) error {
+	cb, err := os.ReadFile(copybookPath)
+	if err != nil {
+		return err
+	}
+	data, err := os.ReadFile(dataPath)
+	if err != nil {
+		return err
+	}
+	format := "fixed"
+	switch cfg.RecordFormat {
+	case config.FormatRDW:
+		format = "rdw"
+	case config.FormatBDW:
+		format = "bdw"
+	case config.FormatASCIIText:
+		format = "d"
+	}
+	codePage := cfg.EBCDICCodePage
+	if cfg.Encoding == config.EncodingASCII {
+		codePage = "ascii"
+		if cfg.AsciiCharset != "" {
+			codePage = cfg.AsciiCharset
+		}
+	}
+	rows, err := canon.DecodeFile(string(cb), data, canon.Options{
+		CodePage:             codePage,
+		RecordFormat:         format,
+		RecordLength:         cfg.RecordLength,
+		TrimRight:            cfg.StringTrimming != config.TrimNone && cfg.StringTrimming != config.TrimKeepAll,
+		NullDetection:        cfg.ImprovedNullDetection,
+		StrictDecimal:        cfg.StrictIntegralPrecision,
+		FloatIBM:             cfg.FloatingPointIBM,
+		DisplayAlwaysString:  cfg.DisplayPicAlwaysString,
+		ODOUseMaxSize:        !cfg.VariableSizeOccurs,
+		RecordLengthField:    cfg.RecordLengthField,
+		RecordLengthMap:      cfg.RecordLengthMap,
+		StrictOverpunch:      cfg.StrictSignOverpunch,
+		FieldCodePages:       cfg.FieldCodePages,
+		SegmentField:         cfg.SegmentField,
+		RedefineSegmentIdMap: cfg.RedefineSegmentIdMap,
+		GenerateRecordId:     cfg.GenerateRecordId,
+		GenerateRecordBytes:  cfg.GenerateRecordBytes,
+		SchemaKeepOriginal:   cfg.SchemaKeepOriginal,
+		DropGroupFillers:     cfg.DropGroupFillers,
+		DropValueFillers:     cfg.DropValueFillers,
+		SegmentIdLevel0:      cfg.SegmentIdLevel0,
+		SegmentIdLevel1:      cfg.SegmentIdLevel1,
+		SegmentIdPrefix:      cfg.SegmentIdPrefix,
+		NonTerminals:         cfg.NonTerminals,
+		Debug:                cfg.Debug != "",
+		NestChildren:         cfg.NestChildren,
+		OnFieldErrorNull:     cfg.OnFieldError == "null",
+		OnShort:              cfg.OnShort,
+		CorruptFields:        cfg.CorruptFields,
+	})
+	if err != nil {
+		return err
+	}
+	enc := json.NewEncoder(os.Stdout)
+	enc.SetIndent("", "  ")
+	return enc.Encode(rows)
+}
+
+func fatal(err error) {
+	fmt.Fprintf(os.Stderr, "error: %v\n", err)
+	os.Exit(1)
+}

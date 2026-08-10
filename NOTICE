@@ -1,0 +1,38 @@
+mainframeconv
+Copyright 2026 The Bank of Nova Scotia (Scotiabank)
+Global Corporate Functions
+
+Authored by Rajesh Veerepalli
+Director, Operational Integrations
+Global Corporate Functions
+The Bank of Nova Scotia (Scotiabank)
+
+This product includes software developed at Scotiabank, Global Corporate
+Functions, and is contributed to the community under the Apache License 2.0.
+
+mainframeconv is an independent, clean-room Go implementation written from the
+COBOL and EBCDIC specifications. No third-party source code is used or copied.
+
+------------------------------------------------------------------------------
+Decode engine
+------------------------------------------------------------------------------
+Mainframe decoding — copybook parsing, EBCDIC/DBCS code pages, packed/zoned/
+binary/HFP/DECFLOAT numerics and DB2 UNLOAD schemas — is performed by the
+gomainframe library (github.com/XogtaTech/gomainframe), Apache-2.0.
+
+------------------------------------------------------------------------------
+Third-party components
+------------------------------------------------------------------------------
+Apache Arrow for Go (github.com/apache/arrow-go), Apache-2.0
+  Parquet writer.
+
+goavro (github.com/linkedin/goavro), Apache-2.0
+  Avro Object Container File writer.
+
+------------------------------------------------------------------------------
+Character mapping data
+------------------------------------------------------------------------------
+EBCDIC code-page mappings are derived from authoritative, permissively-licensed
+references: the golang.org/x/text charmaps, the Compart character-set tables
+(https://www.compart.com/en/unicode/charsets), and ICU .ucm mapping files
+(Unicode license). Character mappings are factual data; no code was used.
