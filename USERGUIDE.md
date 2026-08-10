@@ -207,6 +207,17 @@ was needed.
 -output-format parquet | avro | csv | json | jsonl
 ```
 
+The `-out` filename picks the format when the flag is absent: `.parquet`/`.pq`,
+`.csv`, `.json`, `.jsonl`/`.ndjson` and `.avro` each select the writer that
+produces them. Any other name — or `-` for stdout, or a directory for a sharded
+run — leaves the default, Parquet, in place.
+
+If the flag and the filename disagree the run is refused, because the two ways
+that can end are both bad: `-out extract.csv` used to write **Parquet** into a
+file named `.csv`, and a Parquet file opened as text is a screen of binary
+starting with its magic number, `PAR1`. If you see that, you are looking at
+Parquet, not at damaged CSV.
+
 | Format | Groups / OCCURS | Use it when |
 | --- | --- | --- |
 | `parquet` *(default)* | native | analytics, Spark/Trino/Databricks, large volumes |
@@ -311,13 +322,40 @@ use the declared maximum instead and keep every record the same length:
 
 ### REDEFINES
 
-Every view is emitted by default. When a record-type field says which view is
-live, select it:
+Every view is emitted by default, which is fine only when each view can decode
+the same bytes. It usually cannot: where one view has text another declares a
+zoned number, and a comma, period or colon in that text is not a legal zoned
+digit — so the run fails with `invalid zoned digit nibble 0xB at byte 1`,
+naming a field belonging to a view the record is not. When a record-type field
+says which view is live, select it, and only that view is decoded:
 
 ```bash
--O segment_field=REC-TYPE -O redefine_segment_id_map.PERSON=P \
-                          -O redefine_segment_id_map.COMPANY=C
+-O segment_field=COM-RECORD-TYPE-CODE \
+   -O redefine_segment_id_map:DHS-CASH-DEMAND-SUMMARY=DHS \
+   -O redefine_segment_id_map:TAS-TERM-SUMMARY-REC=TAS
 ```
+
+The discriminator may sit at any depth — it is normally a `05` inside the group
+of fields common to every view, not a direct child of the `01`. Views with no
+entry in the map are emitted as null.
+
+Two other spellings do the same thing. One `-O` per entry:
+
+```bash
+-O 'redefine_segment_id_map=DHS-CASH-DEMAND-SUMMARY => DHS' \
+-O 'redefine_segment_id_map=TAS-TERM-SUMMARY-REC => TAS'
+```
+
+or the whole map at once as JSON:
+
+```bash
+-O redefine_segment_id_map='{"DHS-CASH-DEMAND-SUMMARY":"DHS","TAS-TERM-SUMMARY-REC":"TAS"}'
+```
+
+If you do not know the record-type values yet, `-O on_field_error=null` will
+get a file through: it nulls the fields that fail to decode, leaving the live
+view intact. It also nulls genuinely corrupt data, so it is a way in, not a
+setting to leave on.
 
 ### FILLERs
 
@@ -403,6 +441,25 @@ Sharding is used only when it is safe — fixed/RDW/BDW framing, uncompressed
 input, no `record_length_field`, no ODO, and no cross-record state such as
 `generate_record_id`. Otherwise it silently falls back to one part file, which
 is correct but not faster.
+
+### What the run cost
+
+Every conversion prints what it used, to stderr, so `-out -` stays pipeable:
+
+```
+stats: 200,000 records in 1.57s — 127,151 rec/s, 190.7 MiB read (121.3 MiB/s)
+stats: cpu 12 cores, GOMAXPROCS 12, 4 shards — 6.79s cpu time, 432% of one core
+stats: memory peak RSS 335.0 MiB, go heap 34.2 MiB in use, 7.2 GiB allocated in total
+```
+
+Two numbers are worth watching when sizing a batch window. **Percent of one
+core** says whether the shards are really running in parallel — the run above
+is using 4.3 cores, so `-shards 8` has room; a figure near 100% means the job is
+I/O-bound and more shards will not help. **Peak RSS** is the high-water mark to
+compare against a container limit, and it grows with shard count: the same file
+on one shard peaks at 121 MiB, on four at 335 MiB.
+
+`-stats=false` silences the block. Nothing is printed when a conversion fails.
 
 ### Size-bounded parts
 
@@ -615,6 +672,15 @@ The bytes at that offset are not the type the copybook claims. The error names
 the field and its offset — check whether the field before it has the right
 width. Common causes: a `COMP` field whose digit count implies a different size,
 or a missing `SIGN SEPARATE` byte.
+
+**Look at which field is named first.** If the copybook has `REDEFINES` views
+and the named field belongs to a view this record is not — a `TAS-*` field on a
+record whose type code says `DHS` — nothing is wrong with the data or the
+copybook. Every view is decoded by default, so a text field in the live view is
+being read as a number by a view that is not live. Select the live view
+(§6, REDEFINES) rather than adjusting field widths. Punctuation is the usual
+trigger: `,` `.` `:` are `0x6B` `0x4B` `0x7A` in EBCDIC, and a low nibble of
+`B` or `A` is not a digit.
 
 ### `is not a whole number of N-byte records`
 The file size is not a multiple of the record length. Either the record length

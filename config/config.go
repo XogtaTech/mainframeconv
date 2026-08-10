@@ -204,6 +204,29 @@ func FromOptions(opts map[string]string) (Config, error) {
 			}
 			continue
 		}
+
+		// redefine_segment_id_map:<REDEFINE-NAME> = <segment-id value>, one -O
+		// per view. This is the per-entry form; the whole map can also be given
+		// at once as JSON, or entry by entry as "NAME => VALUE". A "." separator
+		// is accepted for the name because the user guide has long shown it.
+		//
+		// The name is taken from rawKey rather than the normalized key: a COBOL
+		// name carries hyphens, and normalizing would turn DHS-CASH-SUMMARY into
+		// DHS_CASH_SUMMARY, which matches no node in the copybook.
+		if lk := strings.ToLower(strings.TrimSpace(rawKey)); strings.HasPrefix(lk, "redefine_segment_id_map:") ||
+			strings.HasPrefix(lk, "redefine_segment_id_map.") || strings.HasPrefix(lk, "redefine-segment-id-map:") ||
+			strings.HasPrefix(lk, "redefine-segment-id-map.") {
+			name := strings.ToUpper(strings.TrimSpace(rawKey[strings.IndexAny(rawKey, ":.")+1:]))
+			if name == "" {
+				return c, fmt.Errorf("config: redefine_segment_id_map needs a redefine name, as redefine_segment_id_map:NAME=VALUE")
+			}
+			if c.RedefineSegmentIdMap == nil {
+				c.RedefineSegmentIdMap = map[string]string{}
+			}
+			c.RedefineSegmentIdMap[name] = strings.TrimSpace(val)
+			continue
+		}
+
 		key := normalizeKey(rawKey)
 		implemented, known := lookup(key)
 		if !known {
@@ -400,21 +423,29 @@ func (c *Config) apply(key, val string) error {
 		if c.RedefineSegmentIdMap == nil {
 			c.RedefineSegmentIdMap = map[string]string{}
 		}
-		t := strings.TrimSpace(val)
-		if strings.HasPrefix(t, "{") {
-			m := map[string]string{}
-			if err := json.Unmarshal([]byte(t), &m); err != nil {
-				return fmt.Errorf("config: redefine_segment_id_map JSON: %w", err)
+		// Repeated -O flags for this option arrive joined by newlines: one map,
+		// several entries. A single value is just the one-line case.
+		for _, line := range strings.Split(val, "\n") {
+			t := strings.TrimSpace(line)
+			if t == "" {
+				continue
 			}
-			for k, v := range m {
-				c.RedefineSegmentIdMap[strings.ToUpper(k)] = v
+			if strings.HasPrefix(t, "{") {
+				m := map[string]string{}
+				if err := json.Unmarshal([]byte(t), &m); err != nil {
+					return fmt.Errorf("config: redefine_segment_id_map JSON: %w", err)
+				}
+				for k, v := range m {
+					c.RedefineSegmentIdMap[strings.ToUpper(k)] = v
+				}
+			} else if strings.Contains(t, "=>") {
+				parts := strings.SplitN(t, "=>", 2)
+				name := strings.ToUpper(strings.TrimSpace(parts[0]))
+				c.RedefineSegmentIdMap[name] = strings.TrimSpace(parts[1])
+			} else {
+				return fmt.Errorf("config: redefine_segment_id_map must be JSON, " +
+					"\"NAME => VALUE\", or redefine_segment_id_map:NAME=VALUE")
 			}
-		} else if strings.Contains(t, "=>") {
-			parts := strings.SplitN(t, "=>", 2)
-			name := strings.ToUpper(strings.TrimSpace(parts[0]))
-			c.RedefineSegmentIdMap[name] = strings.TrimSpace(parts[1])
-		} else {
-			return fmt.Errorf("config: redefine_segment_id_map must be JSON or \"NAME => VALUE\"")
 		}
 	case "floating_point_format":
 		switch strings.ToLower(strings.TrimSpace(val)) {

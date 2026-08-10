@@ -44,8 +44,28 @@ func (o optionFlags) Set(kv string) error {
 	if i < 0 {
 		return fmt.Errorf("expected key=value, got %q", kv)
 	}
-	o[strings.TrimSpace(kv[:i])] = kv[i+1:]
+	key, val := strings.TrimSpace(kv[:i]), kv[i+1:]
+
+	// One map, several -O flags: a redefine map needs an entry per view, and
+	// storing them under the same key means a plain overwrite keeps only the
+	// last one — leaving every other view unselected and silently decoded over
+	// every record. Accumulate instead; config splits the lines apart again.
+	if accumulates(key) {
+		if old, dup := o[key]; dup {
+			o[key] = old + "\n" + val
+			return nil
+		}
+	}
+	o[key] = val
 	return nil
+}
+
+// accumulates reports whether repeated -O flags for a key describe one
+// collection rather than overriding each other.
+func accumulates(key string) bool {
+	k := strings.ToLower(strings.TrimSpace(key))
+	k = strings.ReplaceAll(k, "-", "_")
+	return k == "redefine_segment_id_map"
 }
 
 // streaming reports whether either end of the conversion is a pipe rather than
@@ -119,8 +139,15 @@ func main() {
 	flag.Var(&opts, "O", "ingestion option as key=value (repeatable)")
 
 	showVersion := flag.Bool("version", false, "print version and exit")
+	showStats := flag.Bool("stats", true, "after a conversion, print elapsed time, throughput, CPU and peak memory to stderr")
 
 	flag.Parse()
+
+	// Measured from here, so the figures cover copybook parsing and schema
+	// construction too — not just the record loop. Reported on the way out of a
+	// successful conversion; the error paths exit before it and stay silent.
+	stats := newRunStats(*showStats, *dataPath, *shards)
+	defer stats.report(os.Stderr)
 
 	if *showVersion {
 		fmt.Printf("mainframeconv %s\n", version)
@@ -134,6 +161,26 @@ func main() {
 		fmt.Fprintln(os.Stderr, "error: -copybook or -loadcard is required")
 		flag.Usage()
 		os.Exit(2)
+	}
+
+	// The output format has never been taken from the -out extension, so
+	// `-out data.csv` with no -output-format wrote Parquet into a file named
+	// .csv — bytes that open as a screenful of binary. Take the extension as
+	// the format when nothing else says otherwise, and refuse the combination
+	// outright when it contradicts an explicit choice.
+	if ext, ok := formatFromPath(*outPath); ok {
+		explicit := explicitOutputFormat(opts)
+		switch {
+		case !explicit:
+			*outputFormat = ext
+		case !sameFormat(*outputFormat, ext):
+			fmt.Fprintf(os.Stderr,
+				"error: -out %q names a %s file but the output format is %s.\n"+
+					"  Writing %s bytes to that name produces a file nothing can open by its extension.\n"+
+					"  Drop the format flag to write %s, or give the file a matching name.\n",
+				*outPath, ext, canonFormat(*outputFormat), canonFormat(*outputFormat), ext)
+			os.Exit(2)
+		}
 	}
 
 	// Seed option map from friendly flags, then let -O win.
@@ -174,6 +221,7 @@ func main() {
 			os.Exit(1)
 		}
 		fmt.Printf("wrote %d records to %s\n", n, *outPath)
+		stats.finished(n)
 		return
 	}
 
@@ -237,6 +285,7 @@ func main() {
 		} else {
 			fmt.Fprintf(os.Stderr, "wrote %d records\n", n)
 		}
+		stats.finished(n)
 		return
 	}
 
@@ -252,6 +301,7 @@ func main() {
 			os.Exit(1)
 		}
 		fmt.Printf("wrote %d records to %s (byte range %s)\n", n, *outPath, *byteRange)
+		stats.finished(n)
 		return
 	}
 	if *indexSlice != "" {
@@ -266,6 +316,7 @@ func main() {
 			os.Exit(1)
 		}
 		fmt.Printf("wrote %d records to %s (slice %s)\n", got, *outPath, *indexSlice)
+		stats.finished(got)
 		return
 	}
 
@@ -279,6 +330,7 @@ func main() {
 			os.Exit(1)
 		}
 		fmt.Printf("wrote %d records to %s (~%d MB parts)\n", n, *outPath, cfg.TargetPartMB)
+		stats.finished(n)
 		return
 	}
 
@@ -289,6 +341,7 @@ func main() {
 			os.Exit(1)
 		}
 		fmt.Printf("wrote %d records to %s (sharded)\n", n, *outPath)
+		stats.finished(n)
 		return
 	}
 
@@ -298,6 +351,7 @@ func main() {
 		os.Exit(1)
 	}
 	fmt.Printf("wrote %d records to %s\n", n, *outPath)
+	stats.finished(n)
 }
 
 func friendlyFormat(f string) string {

@@ -92,6 +92,7 @@ func newNestWriter(w io.Writer, root *copybook.Node, dec *encoding.Decoder, code
 			bhv.fieldDec[field] = fd
 		}
 	}
+	segField, segFieldAt := findFieldW(root, bhv.SegmentField)
 	return &Writer{
 		schema:      schema,
 		root:        root,
@@ -101,7 +102,8 @@ func newNestWriter(w io.Writer, root *copybook.Node, dec *encoding.Decoder, code
 		dec:         dec,
 		batch:       batch,
 		bhv:         bhv,
-		segField:    findChildW(root, bhv.SegmentField),
+		segField:    segField,
+		segFieldAt:  segFieldAt,
 		targets:     redefineTargetsW(root),
 		dataCols:    len(dataFields),
 		nest:        true,

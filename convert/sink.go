@@ -68,12 +68,27 @@ func buildSink(cfg config.Config, out io.Writer, root *copybook.Node, dec *encod
 }
 
 // canonOptionsFor maps the tool config onto the library's decode options.
+//
+// Every option the library honours per record must be copied here. These are
+// the decode options for the row-oriented sinks (avro, csv, json, jsonl), which
+// hand each record to canon.DecodeOneRecord; the parquet writer takes the same
+// settings through behaviourFor. An option left out is not left at its default
+// — it is silently discarded, which is how segment_field and
+// redefine_segment_id_map came to be accepted on the command line and then
+// ignored, leaving every redefine view decoded over every record.
+//
+// Framing options (record_format, record_length, the RDW/BDW knobs) are
+// deliberately absent: they belong to the record reader in runWithRoot, which
+// has already split the stream by the time a record reaches a sink.
 func canonOptionsFor(cfg config.Config, mixed *encoding.MixedDecoder) canon.Options {
 	o := canon.Default()
 	o.CodePage = codePageFor(cfg)
+	o.TrimRight = cfg.StringTrimming != config.TrimNone && cfg.StringTrimming != config.TrimKeepAll
 	o.NullDetection = cfg.ImprovedNullDetection
 	o.StrictDecimal = cfg.StrictIntegralPrecision
 	o.FloatIBM = cfg.FloatingPointIBM
+	o.DisplayAlwaysString = cfg.DisplayPicAlwaysString
+	o.ODOUseMaxSize = !cfg.VariableSizeOccurs
 	o.StrictOverpunch = cfg.StrictSignOverpunch
 	o.FieldCodePages = cfg.FieldCodePages
 	o.OnFieldErrorNull = cfg.OnFieldError == "null"
@@ -81,6 +96,25 @@ func canonOptionsFor(cfg config.Config, mixed *encoding.MixedDecoder) canon.Opti
 	o.CopybookFormat = cfg.CopybookFormat
 	o.RecordName = cfg.RecordName
 	o.IgnoreSpannedFlag = cfg.IgnoreSpannedFlag
+
+	// Multisegment and redefine-view selection.
+	o.SegmentField = cfg.SegmentField
+	o.RedefineSegmentIdMap = cfg.RedefineSegmentIdMap
+	o.SegmentIdLevel0 = cfg.SegmentIdLevel0
+	o.SegmentIdLevel1 = cfg.SegmentIdLevel1
+	o.SegmentIdPrefix = cfg.SegmentIdPrefix
+	o.NestChildren = cfg.NestChildren
+
+	// Generated and retained columns.
+	o.GenerateRecordId = cfg.GenerateRecordId
+	o.GenerateRecordBytes = cfg.GenerateRecordBytes
+	o.SchemaKeepOriginal = cfg.SchemaKeepOriginal
+	o.DropGroupFillers = cfg.DropGroupFillers
+	o.DropValueFillers = cfg.DropValueFillers
+	o.NonTerminals = cfg.NonTerminals
+	o.Debug = cfg.Debug != ""
+	o.CorruptFields = cfg.CorruptFields
+
 	o.DBCS = mixed
 	return o
 }

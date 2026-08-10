@@ -158,7 +158,7 @@ mainframeconv -copybook C -data D -out O [flags]
 | `-format` | `fixed` | `fixed` (FB) · `rdw` (V) · `bdw` (VB). |
 | `-reclen` | `0` | Override the fixed record length; `0` = derive from copybook. |
 | `-compression` | `snappy` | `snappy` · `zstd` · `gzip` · `none` (Parquet only). |
-| `-output-format` | `parquet` | `parquet` · `csv` · `json` · `jsonl`. |
+| `-output-format` | from `-out` extension, else `parquet` | `parquet` · `avro` · `csv` · `json` · `jsonl`. A `.csv`/`.json`/`.jsonl`/`.avro`/`.parquet` output name selects the writer; a name that contradicts an explicit flag is refused. |
 | `-trim` | `true` | Trim trailing spaces/NULs on text fields. |
 | `-batch` | `8192` | Rows per Arrow record batch. |
 | `-shards` | | In-process parallel shards → `-out` directory. |
@@ -166,6 +166,7 @@ mainframeconv -copybook C -data D -out O [flags]
 | `-index-slice` | | Convert slice `i/n` (e.g. `3/8`) for external orchestration. |
 | `-target-part-mb` | | Write a directory of ~N-MB `part-*.parquet` files. |
 | `-O key=value` | | Any of the ~60 ingestion options (repeatable) — see [Options](#option-reference). |
+| `-stats` | `true` | After a conversion, print elapsed time, throughput, CPU and peak memory to stderr. |
 | `-version` | | Print version and exit. |
 
 Anything not exposed as a dedicated flag is available through `-O key=value`,
@@ -347,10 +348,16 @@ documented in [PARAMETERS.md](PARAMETERS.md).
 
 ## Output formats
 
-Selected with `-output-format` (or `-O output_format=`). The decode step is
-identical for every format — framing, code pages, ODO and multisegment handling
-all happen once, in gomainframe — so a given copybook and data file produce the
-same values whichever writer you choose.
+Selected with `-output-format` (or `-O output_format=`), and otherwise by the
+`-out` extension — `.parquet`/`.pq`, `.csv`, `.json`, `.jsonl`/`.ndjson`,
+`.avro`. Stdout, a shard directory, or any other name keeps the Parquet default.
+A filename that contradicts an explicit format is refused rather than silently
+resolved: writing Parquet to a name ending `.csv` produces a file that opens as
+binary in every tool that trusts the extension.
+
+The decode step is identical for every format — framing, code pages, ODO and
+multisegment handling all happen once, in gomainframe — so a given copybook and
+data file produce the same values whichever writer you choose.
 
 | Format | Value | Groups / OCCURS | Compression |
 | --- | --- | --- | --- |

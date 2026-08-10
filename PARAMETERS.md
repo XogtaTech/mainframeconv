@@ -113,6 +113,7 @@ rejected under `-O pedantic=true`.
 | `-emit json` | extra — canonical decode to stdout, no Parquet |
 | `-reclen-only` | extra — print derived record length |
 | `-batch` | extra — Arrow record-batch sizing |
+| `-stats` | extra — elapsed time, throughput, CPU and peak RSS to stderr (default on; `-stats=false` to silence) |
 
 ## Summary
 Common-path parity is decent for **fixed-length EBCDIC with standard types**.
