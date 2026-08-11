@@ -19,9 +19,18 @@ type Writer struct {
 	dec    *encoding.Decoder
 	opt    canon.Options
 	schema *Schema
-	ocf    *goavro.OCFWriter
+	ocf    *ocfWriter
+	codec  *goavro.Codec // fallback path only: native map -> binary
 	batch  []any
 	limit  int
+
+	// Direct path: raw record bytes straight to Avro bytes. Non-nil when the
+	// layout and options are ones it covers; otherwise the canon path runs and
+	// produces identical output more slowly.
+	direct  []fieldEnc
+	payload []byte // one reusable buffer holding the pending block
+	count   int
+	scratch *big.Int
 
 	// One reusable buffer tree per batch slot. goavro's native form needs a
 	// map per record and a one-entry wrapper map per non-null union value, so
@@ -81,7 +90,7 @@ func NewWriter(out io.Writer, root *copybook.Node, dec *encoding.Decoder, opt ca
 	if !ok {
 		return nil, fmt.Errorf("avrow: compression %q is not supported for Avro (want none, snappy, deflate or zstd)", compression)
 	}
-	ocf, err := goavro.NewOCFWriter(goavro.OCFConfig{W: out, Codec: codec, CompressionName: name})
+	ocf, err := newOCFWriter(out, schema.JSON, name)
 	if err != nil {
 		return nil, fmt.Errorf("avrow: opening the container file: %w", err)
 	}
@@ -103,14 +112,26 @@ func NewWriter(out io.Writer, root *copybook.Node, dec *encoding.Decoder, opt ca
 	if batchSize > maxBlockRows {
 		batchSize = maxBlockRows
 	}
-	bufs := make([]*recBuf, batchSize)
-	for i := range bufs {
-		bufs[i] = newRecBuf(schema.fields)
+	w := &Writer{
+		root: root, dec: dec, opt: opt, schema: schema, ocf: ocf, codec: codec,
+		limit: batchSize, scratch: new(big.Int),
+		payload: make([]byte, 0, 1<<20),
 	}
-	return &Writer{
-		root: root, dec: dec, opt: opt, schema: schema, ocf: ocf,
-		batch: make([]any, 0, batchSize), limit: batchSize, bufs: bufs,
-	}, nil
+	if directSupported(opt) {
+		if fes, ok := buildFieldEncs(schema.fields, root.Children); ok {
+			w.direct = fes
+		}
+	}
+	if w.direct == nil {
+		// Fallback: build goavro's native form, then encode it into the same
+		// container. Slower, byte-identical.
+		w.batch = make([]any, 0, batchSize)
+		w.bufs = make([]*recBuf, batchSize)
+		for i := range w.bufs {
+			w.bufs[i] = newRecBuf(schema.fields)
+		}
+	}
+	return w, nil
 }
 
 // Schema returns the derived Avro schema as JSON, for callers that want to
@@ -119,6 +140,19 @@ func (w *Writer) Schema() string { return w.schema.JSON }
 
 // WriteRecord decodes one raw record and appends it to the current block.
 func (w *Writer) WriteRecord(rec []byte) error {
+	if w.direct != nil {
+		buf, err := encodeRecordDirect(w.payload, w.direct, rec, 0, w.dec, w.opt, w.scratch)
+		if err != nil {
+			return err
+		}
+		w.payload = buf
+		w.count++
+		if w.count >= w.limit {
+			return w.flush()
+		}
+		return nil
+	}
+
 	row, err := canon.DecodeOneRecord(w.root, rec, w.dec, w.opt)
 	if err != nil {
 		return err
@@ -135,18 +169,45 @@ func (w *Writer) WriteRecord(rec []byte) error {
 }
 
 func (w *Writer) flush() error {
+	if w.direct != nil {
+		if w.count == 0 {
+			return nil
+		}
+		if err := w.ocf.writeBlock(w.count, w.payload); err != nil {
+			return err
+		}
+		w.payload, w.count = w.payload[:0], 0
+		return nil
+	}
+
 	if len(w.batch) == 0 {
 		return nil
 	}
-	if err := w.ocf.Append(w.batch); err != nil {
-		return fmt.Errorf("avrow: appending a block: %w", err)
+	// Encode the natives into the same container the direct path writes.
+	buf := w.payload[:0]
+	for _, native := range w.batch {
+		b, err := w.codec.BinaryFromNative(buf, native)
+		if err != nil {
+			return fmt.Errorf("avrow: encoding a record: %w", err)
+		}
+		buf = b
 	}
-	w.batch = w.batch[:0]
+	w.payload = buf
+	if err := w.ocf.writeBlock(len(w.batch), w.payload); err != nil {
+		return err
+	}
+	w.payload, w.batch = w.payload[:0], w.batch[:0]
 	return nil
 }
 
 // Close flushes the final block. The OCF itself needs no trailer.
-func (w *Writer) Close() error { return w.flush() }
+func (w *Writer) Close() error {
+	if err := w.flush(); err != nil {
+		_ = w.ocf.Close()
+		return err
+	}
+	return w.ocf.Close()
+}
 
 // encodeRecordInto fills a reusable native map from a decoded row. It writes
 // through the buffer tree rather than allocating, so a record costs no map
