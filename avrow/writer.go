@@ -22,6 +22,34 @@ type Writer struct {
 	ocf    *goavro.OCFWriter
 	batch  []any
 	limit  int
+
+	// One reusable buffer tree per batch slot. goavro's native form needs a
+	// map per record and a one-entry wrapper map per non-null union value, so
+	// a 370-field copybook allocated ~370 maps for every record — the churn
+	// that made Avro scale worse than linearly. The maps are built once per
+	// slot and refilled in place; a slot is only reused after Append has
+	// encoded and released it.
+	bufs []*recBuf
+}
+
+// recBuf holds the reusable native map for one record (or nested group) and
+// the per-field buffers beneath it.
+type recBuf struct {
+	m    map[string]any
+	kids []fieldBuf
+}
+
+// fieldBuf is the reusable union wrapper for one field, plus whatever that
+// field's kind needs underneath.
+type fieldBuf struct {
+	wrap  map[string]any // exactly one key, fixed for the field's branch
+	rec   *recBuf        // kindRecord
+	items []any          // kindArray: the element slice, reused
+	elems []fieldBuf     // kindArray: per-element buffers, grown as needed
+}
+
+func newRecBuf(fields []encField) *recBuf {
+	return &recBuf{m: make(map[string]any, len(fields)), kids: make([]fieldBuf, len(fields))}
 }
 
 // Codec names accepted for the OCF compression block.
@@ -75,9 +103,13 @@ func NewWriter(out io.Writer, root *copybook.Node, dec *encoding.Decoder, opt ca
 	if batchSize > maxBlockRows {
 		batchSize = maxBlockRows
 	}
+	bufs := make([]*recBuf, batchSize)
+	for i := range bufs {
+		bufs[i] = newRecBuf(schema.fields)
+	}
 	return &Writer{
 		root: root, dec: dec, opt: opt, schema: schema, ocf: ocf,
-		batch: make([]any, 0, batchSize), limit: batchSize,
+		batch: make([]any, 0, batchSize), limit: batchSize, bufs: bufs,
 	}, nil
 }
 
@@ -91,7 +123,7 @@ func (w *Writer) WriteRecord(rec []byte) error {
 	if err != nil {
 		return err
 	}
-	native, err := encodeRecord(w.schema.fields, row)
+	native, err := encodeRecordInto(w.schema.fields, w.bufs[len(w.batch)], row)
 	if err != nil {
 		return err
 	}
@@ -116,88 +148,128 @@ func (w *Writer) flush() error {
 // Close flushes the final block. The OCF itself needs no trailer.
 func (w *Writer) Close() error { return w.flush() }
 
-// encodeRecord converts a decoded value map into goavro's native form, where
-// every non-null union value is wrapped as {branchName: value}.
-func encodeRecord(fields []encField, row map[string]any) (map[string]any, error) {
-	out := make(map[string]any, len(fields))
-	for _, f := range fields {
-		v, err := encodeValue(&f, row[f.name])
+// encodeRecordInto fills a reusable native map from a decoded row. It writes
+// through the buffer tree rather than allocating, so a record costs no map
+// allocations after the first pass over each slot.
+func encodeRecordInto(fields []encField, rb *recBuf, row map[string]any) (map[string]any, error) {
+	for i := range fields {
+		f := &fields[i]
+		v, err := encodeValueInto(f, &rb.kids[i], row[f.name])
 		if err != nil {
 			return nil, fmt.Errorf("field %q: %w", f.name, err)
 		}
-		out[f.name] = v
+		rb.m[f.name] = v
 	}
-	return out, nil
+	return rb.m, nil
 }
 
-func encodeValue(f *encField, v any) (any, error) {
+// encodeValueInto returns the field's native value: nil for the null branch of
+// the union, otherwise the field's own wrapper map with its single branch key
+// set. The wrapper is created once and reused for every later record.
+func encodeValueInto(f *encField, fb *fieldBuf, v any) (any, error) {
 	if v == nil {
 		return nil, nil // the null branch of the union
 	}
+	branch := f.branch
+	switch f.kind {
+	case kindArray:
+		branch = "array"
+	case kindString:
+		branch = "string"
+	case kindInt:
+		branch = "int"
+	case kindLong:
+		branch = "long"
+	case kindFloat:
+		branch = "float"
+	case kindDouble:
+		branch = "double"
+	case kindDecimal:
+		branch = "bytes.decimal"
+	}
+	if fb.wrap == nil {
+		fb.wrap = make(map[string]any, 1)
+	}
+
 	switch f.kind {
 	case kindArray:
 		items, ok := v.([]any)
 		if !ok {
 			return nil, fmt.Errorf("expected a list, got %T", v)
 		}
-		enc := make([]any, len(items))
+		if cap(fb.elems) < len(items) {
+			fb.elems = make([]fieldBuf, len(items))
+		}
+		fb.elems = fb.elems[:len(items)]
+		fb.items = fb.items[:0]
 		for i, it := range items {
-			ev, err := encodeValue(f.elem, it)
+			ev, err := encodeValueInto(f.elem, &fb.elems[i], it)
 			if err != nil {
 				return nil, fmt.Errorf("element %d: %w", i, err)
 			}
-			enc[i] = ev
+			fb.items = append(fb.items, ev)
 		}
-		return map[string]any{"array": enc}, nil
+		fb.wrap[branch] = fb.items
+		return fb.wrap, nil
 
 	case kindRecord:
 		m, ok := v.(map[string]any)
 		if !ok {
 			return nil, fmt.Errorf("expected a group, got %T", v)
 		}
-		rec, err := encodeRecord(f.children, m)
+		if fb.rec == nil {
+			fb.rec = newRecBuf(f.children)
+		}
+		rec, err := encodeRecordInto(f.children, fb.rec, m)
 		if err != nil {
 			return nil, err
 		}
-		return map[string]any{f.branch: rec}, nil
+		fb.wrap[branch] = rec
+		return fb.wrap, nil
 
 	case kindString:
-		return map[string]any{"string": fmt.Sprint(v)}, nil
+		fb.wrap[branch] = fmt.Sprint(v)
+		return fb.wrap, nil
 
 	case kindInt:
 		n, err := asInt64(v)
 		if err != nil {
 			return nil, err
 		}
-		return map[string]any{"int": int32(n)}, nil
+		fb.wrap[branch] = int32(n)
+		return fb.wrap, nil
 
 	case kindLong:
 		n, err := asInt64(v)
 		if err != nil {
 			return nil, err
 		}
-		return map[string]any{"long": n}, nil
+		fb.wrap[branch] = n
+		return fb.wrap, nil
 
 	case kindFloat:
 		x, err := asFloat64(v)
 		if err != nil {
 			return nil, err
 		}
-		return map[string]any{"float": float32(x)}, nil
+		fb.wrap[branch] = float32(x)
+		return fb.wrap, nil
 
 	case kindDouble:
 		x, err := asFloat64(v)
 		if err != nil {
 			return nil, err
 		}
-		return map[string]any{"double": x}, nil
+		fb.wrap[branch] = x
+		return fb.wrap, nil
 
 	case kindDecimal:
 		r, err := asRat(v)
 		if err != nil {
 			return nil, err
 		}
-		return map[string]any{"bytes.decimal": r}, nil
+		fb.wrap[branch] = r
+		return fb.wrap, nil
 	}
 	return nil, fmt.Errorf("unhandled Avro kind %d", f.kind)
 }
