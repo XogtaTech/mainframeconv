@@ -82,6 +82,25 @@ type Config struct {
 	Compression string
 	BatchSize   int
 
+	// --- remote storage ---
+	//
+	// Where a thing is, never what the secret is. Every backend resolves
+	// credentials from its own ambient chain — instance or pod identity,
+	// environment, shared config, a Kerberos ticket cache — because a secret
+	// passed on the command line is readable from the process table by any
+	// other user on the box and lands in shell history and job logs.
+	S3Endpoint        string   // custom S3 endpoint (MinIO, Ceph, ECS)
+	S3Region          string   // S3 region
+	S3PathStyle       bool     // path-style addressing, usual for on-prem stores
+	AzureAccount      string   // storage account for az:// URLs
+	HDFSNamenodes     []string // namenodes for hdfs:/// URLs with no host
+	HDFSUser          string   // simple-auth user (unsecured clusters)
+	HDFSServicePrinc  string   // namenode service principal, default "nn"
+	KerberosPrincipal string   // user@REALM
+	KerberosKeytab    string   // keytab path; unset means use the ticket cache
+	KerberosCCache    string   // ticket cache path; else KRB5CCNAME
+	KerberosConf      string   // krb5.conf path; else KRB5_CONFIG, /etc/krb5.conf
+
 	// --- behaviour ---
 	Pedantic      bool
 	OnRecordError string // halt (default) | skip
@@ -172,6 +191,13 @@ var knownOptions = map[string]bool{
 	// parallelism / performance
 	"enable_indexes": false, "input_split_records": false,
 	"input_split_size_mb": false,
+	// remote storage (see the storage package)
+	"s3_endpoint": true, "s3_region": true, "s3_path_style": true,
+	"azure_account":  true,
+	"hdfs_namenodes": true, "hdfs_user": true, "hdfs_service_principal": true,
+	"kerberos_principal": true, "kerberos_keytab": true,
+	"kerberos_ccache": true, "kerberos_conf": true,
+
 	// debug / misc
 	"debug": true, "pedantic": true,
 	// mainframeconv-specific
@@ -353,6 +379,33 @@ func (c *Config) apply(key, val string) error {
 				c.NonTerminals = append(c.NonTerminals, p)
 			}
 		}
+	case "s3_endpoint":
+		c.S3Endpoint = strings.TrimSpace(val)
+	case "s3_region":
+		c.S3Region = strings.TrimSpace(val)
+	case "s3_path_style":
+		c.S3PathStyle = parseBool(val, false)
+	case "azure_account":
+		c.AzureAccount = strings.TrimSpace(val)
+	case "hdfs_namenodes":
+		c.HDFSNamenodes = nil
+		for _, p := range strings.Split(val, ",") {
+			if p = strings.TrimSpace(p); p != "" {
+				c.HDFSNamenodes = append(c.HDFSNamenodes, p)
+			}
+		}
+	case "hdfs_user":
+		c.HDFSUser = strings.TrimSpace(val)
+	case "hdfs_service_principal":
+		c.HDFSServicePrinc = strings.TrimSpace(val)
+	case "kerberos_principal":
+		c.KerberosPrincipal = strings.TrimSpace(val)
+	case "kerberos_keytab":
+		c.KerberosKeytab = strings.TrimSpace(val)
+	case "kerberos_ccache":
+		c.KerberosCCache = strings.TrimSpace(val)
+	case "kerberos_conf":
+		c.KerberosConf = strings.TrimSpace(val)
 	case "debug":
 		v := strings.ToLower(strings.TrimSpace(val))
 		if v == "true" || v == "hex" || v == "1" {

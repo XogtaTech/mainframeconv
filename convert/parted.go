@@ -4,10 +4,10 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"path/filepath"
 
 	"bitbucket.agile.bns/scm/gcfoi/mainframeconv/config"
 	"bitbucket.agile.bns/scm/gcfoi/mainframeconv/parquetw"
+	"bitbucket.agile.bns/scm/gcfoi/mainframeconv/storage"
 	"github.com/xogtatech/gomainframe/copybook"
 	"github.com/xogtatech/gomainframe/encoding"
 	"github.com/xogtatech/gomainframe/reader"
@@ -58,7 +58,7 @@ func behaviourFor(cfg config.Config) parquetw.Behaviour {
 // block sizes. Rolling happens only at row-group boundaries (safe for flat and
 // multisegment output). Not supported with nest_children (buffered groups).
 func RunFilesParted(copybookPath, dataPath, outDir string, cfg config.Config, targetMB int) (int, error) {
-	cbBytes, err := os.ReadFile(copybookPath)
+	cbBytes, err := readRef(cfg, copybookPath)
 	if err != nil {
 		return 0, err
 	}
@@ -91,7 +91,7 @@ func RunFilesParted(copybookPath, dataPath, outDir string, cfg config.Config, ta
 	}
 	bhv := behaviourFor(cfg)
 
-	in, err := os.Open(dataPath)
+	in, err := openInput(cfg, dataPath)
 	if err != nil {
 		return 0, err
 	}
@@ -100,16 +100,16 @@ func RunFilesParted(copybookPath, dataPath, outDir string, cfg config.Config, ta
 	if err != nil {
 		return 0, err
 	}
-	if err := os.MkdirAll(outDir, 0o750); err != nil {
+	if err := storage.MkdirAll(outDir); err != nil {
 		return 0, err
 	}
 
 	target := int64(targetMB) << 20
 	partIdx := 0
 	var cur *parquetw.Writer
-	var curFile *os.File
+	var curFile io.WriteCloser
 	openPart := func() error {
-		f, err := createOutput(filepath.Join(outDir, fmt.Sprintf("part-%05d.parquet", partIdx)))
+		f, err := createOutput(cfg, storage.Join(outDir, fmt.Sprintf("part-%05d.parquet", partIdx)))
 		if err != nil {
 			return err
 		}

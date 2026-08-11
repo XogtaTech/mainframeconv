@@ -3,12 +3,11 @@ package convert
 import (
 	"fmt"
 	"io"
-	"os"
-	"path/filepath"
 	"sync"
 
 	"bitbucket.agile.bns/scm/gcfoi/mainframeconv/config"
 	"bitbucket.agile.bns/scm/gcfoi/mainframeconv/index"
+	"bitbucket.agile.bns/scm/gcfoi/mainframeconv/storage"
 	"github.com/xogtatech/gomainframe/copybook"
 	"github.com/xogtatech/gomainframe/reader"
 )
@@ -26,7 +25,7 @@ func RunFilesSharded(copybookPath, dataPath, outDir string, cfg config.Config, n
 	if nShards < 1 {
 		nShards = 1
 	}
-	cbBytes, err := os.ReadFile(copybookPath)
+	cbBytes, err := readRef(cfg, copybookPath)
 	if err != nil {
 		return 0, err
 	}
@@ -51,25 +50,23 @@ func RunFilesSharded(copybookPath, dataPath, outDir string, cfg config.Config, n
 		!cfg.GenerateRecordId &&
 		cfg.SegmentIdLevel0 == ""
 
-	if err := os.MkdirAll(outDir, 0o750); err != nil {
+	if err := storage.MkdirAll(outDir); err != nil {
 		return 0, err
 	}
 	if !shardable {
-		return RunFilesWithConfig(copybookPath, dataPath, filepath.Join(outDir, "part-00000.parquet"), cfg)
+		return RunFilesWithConfig(copybookPath, dataPath, storage.Join(outDir, "part-00000.parquet"), cfg)
 	}
 
-	f, err := os.Open(dataPath)
+	// Ranged reads: each shard fetches only its own span, so a sharded run
+	// against an object store never downloads the whole extract per worker.
+	f, err := openInputAt(cfg, dataPath)
 	if err != nil {
 		return 0, err
 	}
 	defer f.Close()
-	fi, err := f.Stat()
-	if err != nil {
-		return 0, err
-	}
-	size := fi.Size()
+	size := f.Size()
 
-	offsets, err := buildOffsets(dataPath, root, rcfg, size)
+	offsets, err := buildOffsets(cfg, dataPath, root, rcfg, size)
 	if err != nil {
 		return 0, err
 	}
@@ -95,8 +92,8 @@ func RunFilesSharded(copybookPath, dataPath, outDir string, cfg config.Config, n
 			}
 			// SectionReader uses ReadAt, which is safe for concurrent use.
 			sr := io.NewSectionReader(f, start, end-start)
-			part := filepath.Join(outDir, fmt.Sprintf("part-%05d.parquet", i))
-			out, err := createOutput(part)
+			part := storage.Join(outDir, fmt.Sprintf("part-%05d.parquet", i))
+			out, err := createOutput(cfg, part)
 			if err != nil {
 				results[i] = res{0, err}
 				return
@@ -122,31 +119,27 @@ func RunFilesSharded(copybookPath, dataPath, outDir string, cfg config.Config, n
 // means to EOF). The range must be record-aligned; use with an external
 // orchestrator that assigns each worker a shard.
 func RunFilesRange(copybookPath, dataPath, outPath string, cfg config.Config, start, end int64) (int, error) {
-	cbBytes, err := os.ReadFile(copybookPath)
+	cbBytes, err := readRef(cfg, copybookPath)
 	if err != nil {
 		return 0, err
 	}
-	f, err := os.Open(dataPath)
+	f, err := openInputAt(cfg, dataPath)
 	if err != nil {
 		return 0, err
 	}
 	defer f.Close()
-	fi, err := f.Stat()
-	if err != nil {
-		return 0, err
-	}
-	if end <= 0 || end > fi.Size() {
-		end = fi.Size()
+	if end <= 0 || end > f.Size() {
+		end = f.Size()
 	}
 	if start < 0 || start > end {
 		return 0, fmt.Errorf("convert: invalid byte range [%d,%d)", start, end)
 	}
-	out, err := createOutput(outPath)
+	out, err := createOutput(cfg, outPath)
 	if err != nil {
 		return 0, err
 	}
 	n, rerr := RunWithConfig(string(cbBytes), io.NewSectionReader(f, start, end-start), out, cfg)
-	return finishOutput(out, outPath, n, rerr)
+	return finishOutput(out, cfg, outPath, n, rerr)
 }
 
 // RunFilesIndexSlice converts shard `i` of `n` (0-based) by building the record
@@ -156,7 +149,7 @@ func RunFilesIndexSlice(copybookPath, dataPath, outPath string, cfg config.Confi
 	if n < 1 || i < 0 || i >= n {
 		return 0, fmt.Errorf("convert: invalid index slice %d/%d", i, n)
 	}
-	cbBytes, err := os.ReadFile(copybookPath)
+	cbBytes, err := readRef(cfg, copybookPath)
 	if err != nil {
 		return 0, err
 	}
@@ -171,11 +164,11 @@ func RunFilesIndexSlice(copybookPath, dataPath, outPath string, cfg config.Confi
 	if err != nil {
 		return 0, err
 	}
-	fi, err := os.Stat(dataPath)
+	size, err := inputSize(cfg, dataPath)
 	if err != nil {
 		return 0, err
 	}
-	offsets, err := buildOffsets(dataPath, root, rcfg, fi.Size())
+	offsets, err := buildOffsets(cfg, dataPath, root, rcfg, size)
 	if err != nil {
 		return 0, err
 	}
@@ -188,7 +181,7 @@ func RunFilesIndexSlice(copybookPath, dataPath, outPath string, cfg config.Confi
 	}
 	sh := shards[i]
 	start := offsets[sh[0]]
-	end := fi.Size()
+	end := size
 	if sh[1] < len(offsets) {
 		end = offsets[sh[1]]
 	}
@@ -197,7 +190,7 @@ func RunFilesIndexSlice(copybookPath, dataPath, outPath string, cfg config.Confi
 
 // buildOffsets returns record-start offsets. Fixed records are computed from the
 // file size; variable records require a one-pass index scan.
-func buildOffsets(dataPath string, root *copybook.Node, rcfg reader.Config, size int64) ([]int64, error) {
+func buildOffsets(cfg config.Config, dataPath string, root *copybook.Node, rcfg reader.Config, size int64) ([]int64, error) {
 	if rcfg.Format == reader.Fixed {
 		rl := rcfg.RecordLength
 		if rl == 0 {
@@ -219,7 +212,7 @@ func buildOffsets(dataPath string, root *copybook.Node, rcfg reader.Config, size
 		}
 		return offs, nil
 	}
-	data, err := os.ReadFile(dataPath)
+	data, err := readRef(cfg, dataPath)
 	if err != nil {
 		return nil, err
 	}

@@ -18,6 +18,7 @@ Read it in order the first time. Each section builds on the one before.
 6. [Copybooks that need more than the defaults](#6-copybooks-that-need-more-than-the-defaults)
 7. [When records go wrong](#7-when-records-go-wrong)
 8. [Large files](#8-large-files)
+8b. [Reading and writing object storage](#8b-reading-and-writing-object-storage)
 8a. [Getting the data off the mainframe](#8a-getting-the-data-off-the-mainframe)
 9. [DB2 UNLOAD extracts](#9-db2-unload-extracts)
 10. [Using it as a Go library](#10-using-it-as-a-go-library)
@@ -476,6 +477,85 @@ mainframeconv -copybook cust.cpy -data big.dat -out part-3.parquet -index-slice 
 ```
 
 ---
+
+## 8b. Reading and writing object storage
+
+`-data`, `-out` and `-copybook` all take a URL as readily as a path, so an
+extract can be read from a bucket and written to another one without ever
+touching local disk:
+
+| Scheme | Store |
+| --- | --- |
+| `s3://bucket/key` | AWS S3, and with `-O s3_endpoint=` any S3-compatible store (MinIO, Ceph, ECS) |
+| `gs://bucket/key` | Google Cloud Storage, over its S3 interop API |
+| `abfss://container@account.dfs.core.windows.net/path` | ADLS Gen2 |
+| `az://container/blob` | Azure Blob, with `-O azure_account=` |
+| `hdfs://namenode:8020/path` | HDFS, Kerberos or simple auth |
+| `/local/path`, `file:///local/path`, `-` | filesystem and stdio, as before |
+
+```bash
+# local extract on the LPAR-adjacent box, Parquet into the lake
+mainframeconv -copybook cust.cpy -data /staging/cust.dat \
+              -out abfss://extracts@bnsdata.dfs.core.windows.net/mainframe/cust.parquet
+
+# bucket to bucket, sharded: each part is its own object under the prefix
+mainframeconv -copybook s3://schemas/cust.cpy -data s3://raw/cust.dat \
+              -out s3://curated/cust/ -shards 8
+```
+
+Output is streamed as it is produced, so converting a 200 GB extract never needs
+200 GB of local scratch. Sharding and `-byte-range` against a remote object use
+ranged reads, so each shard fetches only its own span rather than pulling the
+whole file per worker.
+
+### Credentials
+
+**No flag or option carries a secret.** Options say *where* a thing is —
+endpoint, region, account, namenode, principal — and every backend resolves the
+secret itself from the chain its SDK already implements. A secret in `argv` is
+readable from the process table by any other user on the box, and it lands in
+shell history and job logs.
+
+| Store | Where credentials come from |
+| --- | --- |
+| S3 / S3-compatible | The AWS chain: pod identity (IRSA), instance role, `AWS_*` environment, `~/.aws/config` |
+| GCS | HMAC interop keys in `GCS_ACCESS_KEY_ID` / `GCS_SECRET_ACCESS_KEY`, else the AWS chain |
+| Azure / ADLS | `AZURE_STORAGE_SAS_TOKEN`, or `AZURE_STORAGE_KEY`, else the default identity chain (workload identity, managed identity, CLI) |
+| HDFS | Kerberos keytab or ticket cache; see below |
+
+### HDFS and Kerberos
+
+A scheduled job wants a keytab, since it needs no prior `kinit` and no ticket to
+expire mid-run:
+
+```bash
+mainframeconv -copybook cust.cpy -data hdfs://nn1:8020/raw/cust.dat -out cust.parquet \
+  -O kerberos_principal=svc_ingest@BANK.EXAMPLE.COM \
+  -O kerberos_keytab=/etc/security/svc_ingest.keytab
+```
+
+With no keytab the ambient ticket cache is used — whatever `kinit` or the pod's
+sidecar put in place — found via `-O kerberos_ccache`, then `KRB5CCNAME`, then
+the default location. `krb5.conf` comes from `-O kerberos_conf`, then
+`KRB5_CONFIG`, then `/etc/krb5.conf`. The namenode service principal defaults to
+`nn` and is overridden with `-O hdfs_service_principal`.
+
+With none of those set the client uses simple authentication, which an
+unsecured cluster accepts and a secured one refuses with a GSS error naming the
+realm — that error means Kerberos is required, not that the path is wrong.
+
+For `hdfs:///path` with no host in the URL, list the namenodes with
+`-O hdfs_namenodes=nn1:8020,nn2:8020`.
+
+### On-prem S3-compatible stores
+
+Most need path-style addressing, because virtual-host addressing needs wildcard
+DNS:
+
+```bash
+mainframeconv -copybook cust.cpy -data s3://raw/cust.dat -out s3://curated/cust.parquet \
+  -O s3_endpoint=https://minio.bank.internal -O s3_path_style=true -O s3_region=us-east-1
+```
 
 ## 8a. Getting the data off the mainframe
 

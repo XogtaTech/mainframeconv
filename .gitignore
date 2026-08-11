@@ -11,3 +11,6 @@
 *.test
 *.out
 coverage.*
+
+# macOS
+.DS_Store

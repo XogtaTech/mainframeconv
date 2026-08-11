@@ -1,6 +1,7 @@
 package convert
 
 import (
+	"bitbucket.agile.bns/scm/gcfoi/mainframeconv/config"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -31,7 +32,7 @@ func rdwStream(payloads ...int) []byte {
 
 func TestBuildOffsetsFixed(t *testing.T) {
 	path, size := writeTemp(t, "fixed.dat", make([]byte, 41*3))
-	offs, err := buildOffsets(path, &copybook.Node{},
+	offs, err := buildOffsets(config.Config{}, path, &copybook.Node{},
 		reader.Config{Format: reader.Fixed, RecordLength: 41}, size)
 	if err != nil {
 		t.Fatal(err)
@@ -43,7 +44,7 @@ func TestBuildOffsetsFixed(t *testing.T) {
 
 func TestBuildOffsetsRDW(t *testing.T) {
 	path, size := writeTemp(t, "rdw.dat", rdwStream(14, 20, 8))
-	offs, err := buildOffsets(path, &copybook.Node{},
+	offs, err := buildOffsets(config.Config{}, path, &copybook.Node{},
 		reader.DefaultConfig(reader.VariableRDW, 0), size)
 	if err != nil {
 		t.Fatal(err)

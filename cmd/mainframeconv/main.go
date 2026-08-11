@@ -20,6 +20,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"flag"
 	"fmt"
@@ -29,6 +30,7 @@ import (
 
 	"bitbucket.agile.bns/scm/gcfoi/mainframeconv/config"
 	"bitbucket.agile.bns/scm/gcfoi/mainframeconv/convert"
+	"bitbucket.agile.bns/scm/gcfoi/mainframeconv/storage"
 	"github.com/xogtatech/gomainframe/canon"
 )
 
@@ -79,30 +81,29 @@ func streaming(dataPath, outPath string) bool {
 // runStreaming converts from stdin and/or to stdout. schemaPath is a copybook
 // unless isLoadcard is set, in which case it is a DB2 LOAD control card.
 func runStreaming(schemaPath, dataPath, outPath string, cfg config.Config, isLoadcard bool) (int, error) {
-	schema, err := os.ReadFile(schemaPath)
+	schema, err := readRef(cfg, schemaPath)
 	if err != nil {
 		return 0, err
 	}
 
-	in := io.Reader(os.Stdin)
-	if dataPath != "-" {
-		f, err := os.Open(dataPath)
-		if err != nil {
-			return 0, err
-		}
-		defer f.Close()
-		in = f
+	// storage.Open/Create handle "-" as stdio, a local path, or a bucket URL,
+	// so a pipeline can pull from an object store and push to another one
+	// without either end touching local disk.
+	inRC, err := storage.Open(context.Background(), dataPath, storageFor(cfg))
+	if err != nil {
+		return 0, err
 	}
+	defer inRC.Close()
+	in := io.Reader(inRC)
 
-	out := io.Writer(os.Stdout)
-	if outPath != "-" {
-		f, err := os.OpenFile(outPath, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o640)
-		if err != nil {
-			return 0, err
-		}
-		defer f.Close()
-		out = f
+	outWC, err := storage.Create(context.Background(), outPath, storageFor(cfg))
+	if err != nil {
+		return 0, err
 	}
+	// Close is the commit point for a remote object, so its error decides
+	// whether the run succeeded; a deferred close would discard it.
+	defer outWC.Close()
+	out := io.Writer(outWC)
 
 	if isLoadcard {
 		return convert.RunDB2(string(schema), in, out, cfg)
@@ -226,7 +227,7 @@ func main() {
 	}
 
 	if *reclenOnly {
-		cb, err := os.ReadFile(*copybookPath)
+		cb, err := readRef(cfg, *copybookPath)
 		if err != nil {
 			fatal(err)
 		}
@@ -373,11 +374,11 @@ func trimPolicy(trim bool) string {
 }
 
 func emitJSON(copybookPath, dataPath string, cfg config.Config) error {
-	cb, err := os.ReadFile(copybookPath)
+	cb, err := readRef(cfg, copybookPath)
 	if err != nil {
 		return err
 	}
-	data, err := os.ReadFile(dataPath)
+	data, err := readRef(cfg, dataPath)
 	if err != nil {
 		return err
 	}

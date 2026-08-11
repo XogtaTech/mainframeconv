@@ -32,20 +32,29 @@ behaviour deliberately.
 
 ## Dependencies
 
-A standalone Go package. Three direct dependencies, each doing one job:
+A standalone Go package. Each direct dependency does one job:
 
 | Dependency | Purpose | Licence |
 | --- | --- | --- |
 | `github.com/xogtatech/gomainframe` | the decode engine — copybook parsing, EBCDIC/DBCS code pages, packed/zoned/binary/HFP/DECFLOAT numerics, DB2 UNLOAD schemas, record framing | Apache-2.0 |
 | `github.com/apache/arrow-go/v18` | Parquet writer | Apache-2.0 |
 | `github.com/linkedin/goavro/v2` | Avro Object Container File writer | Apache-2.0 |
+| `github.com/aws/aws-sdk-go-v2/*` | S3, S3-compatible stores, and GCS over its S3 interop API | Apache-2.0 |
+| `github.com/Azure/azure-sdk-for-go/sdk/*` | Azure Blob and ADLS Gen2 | MIT |
+| `github.com/colinmarc/hdfs/v2` | HDFS native protocol | MIT |
+| `github.com/jcmturner/gokrb5/v8` | Kerberos authentication for HDFS | Apache-2.0 |
 
 Nothing else. No JVM, no Spark, no cgo; `go build` produces a single static
 binary. CSV, JSON and JSONL are written with the standard library alone.
 
-The package assumes no surrounding platform: no catalog, orchestrator, key
-manager or object store is required, and none is referenced. It reads a file (or
-a stream) and writes a file (or a stream).
+The backend set matches [cloudcopy](../cloudcopy), which already moves this
+platform's data — the same providers, the same auth strategies, and GCS reached
+through its S3 interop API rather than a second SDK.
+
+The package assumes no surrounding platform: no catalog, orchestrator or key
+manager is required, and none is referenced. It reads a file, a stream, or an
+object in a bucket, and writes one — and when every path is local, none of the
+storage code is reached and nothing is dialled.
 
 ## Repository
 
@@ -98,7 +107,7 @@ Contributed to the community under the **Apache License 2.0**. See `LICENSE` and
 ## Install
 
 ```bash
-go mod tidy                   # resolves gomainframe, arrow-go and goavro
+go mod tidy                   # resolves gomainframe, arrow-go, goavro and the storage SDKs
 go build ./cmd/mainframeconv  # or: make build   (static, versioned binary)
 ```
 
@@ -107,7 +116,7 @@ dependencies. Prebuilt cross-platform archives: see [releases](#building--cross-
 
 ### Behind an internal module proxy
 
-All three dependencies are public modules fetched the normal way. Where outbound
+All dependencies are public modules fetched the normal way. Where outbound
 access goes through Artifactory (or another Go module proxy), point `GOPROXY` at
 it and mark this repository private so the tool does not try to resolve it
 through the public proxy or checksum database:
@@ -150,9 +159,9 @@ mainframeconv -copybook C -data D -out O [flags]
 
 | Flag | Default | Meaning |
 | --- | --- | --- |
-| `-copybook` | (required) | Path to the COBOL copybook. |
-| `-data` | (required for convert) | Path to the EBCDIC data file. |
-| `-out` | (required for convert) | Output `.parquet` path — or a directory when using `-target-part-mb`/`-shards`. |
+| `-copybook` | (required) | Path **or URL** of the COBOL copybook. |
+| `-data` | (required for convert) | Path or URL of the EBCDIC data file, `-` for stdin. See [object storage](USERGUIDE.md#8b-reading-and-writing-object-storage). |
+| `-out` | (required for convert) | Output path or URL, `-` for stdout — or a directory/prefix when using `-target-part-mb`/`-shards`. |
 | `-reclen-only` | | Print the copybook's implied record length and exit (validate F/FB files). |
 | `-codepage` | `cp037` | EBCDIC code page (see [code pages](#adding-code-pages)). |
 | `-format` | `fixed` | `fixed` (FB) · `rdw` (V) · `bdw` (VB). |

@@ -21,38 +21,12 @@ import (
 	"github.com/xogtatech/gomainframe/reader"
 )
 
-// createOutput creates (or truncates) an output file with 0640 permissions:
-// owner read/write, group read, no access for "other". Converted extracts can
-// contain sensitive data and must never be world-readable. We chmod as well as
-// pass the create mode, so a path that already existed with looser permissions
-// is tightened rather than left as-is (O_TRUNC does not change existing perms).
-func createOutput(path string) (*os.File, error) {
-	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o640)
-	if err != nil {
-		return nil, err
-	}
-	if err := f.Chmod(0o640); err != nil {
-		_ = f.Close()
-		return nil, err
-	}
-	return f, nil
-}
-
-// finishOutput closes the output file and, when the conversion failed, removes
-// it. A half-written or zero-byte file left behind is worse than no file at all:
-// a downstream job cannot tell an empty failure from a successful empty extract,
-// and a partial Parquet or Avro container is not readable anyway.
-func finishOutput(f *os.File, path string, n int, err error) (int, error) {
-	cerr := f.Close()
-	if err == nil && cerr != nil {
-		err = cerr
-	}
-	if err != nil {
-		_ = os.Remove(path)
-		return 0, err
-	}
-	return n, nil
-}
+// createOutput and finishOutput live in storage.go, because an output is now a
+// reference rather than a path: a local file, or an object streamed into a
+// bucket. The rules they enforce are unchanged — 0640 locally, since converted
+// extracts can contain sensitive data and must never be world-readable, and a
+// failed run leaves nothing readable behind, because a downstream job cannot
+// tell an empty failure from a successful empty extract.
 
 // Options configures a conversion run.
 type Options struct {
@@ -218,11 +192,11 @@ func RunDB2(loadcard string, in io.Reader, out io.Writer, cfg config.Config) (in
 
 // RunDB2Files is the on-disk wrapper for RunDB2.
 func RunDB2Files(loadcardPath, dataPath, outPath string, cfg config.Config) (int, error) {
-	card, err := os.ReadFile(loadcardPath)
+	card, err := readRef(cfg, loadcardPath)
 	if err != nil {
 		return 0, err
 	}
-	in, err := os.Open(dataPath)
+	in, err := openInput(cfg, dataPath)
 	if err != nil {
 		return 0, err
 	}
@@ -231,12 +205,12 @@ func RunDB2Files(loadcardPath, dataPath, outPath string, cfg config.Config) (int
 	if err != nil {
 		return 0, err
 	}
-	out, err := createOutput(outPath)
+	out, err := createOutput(cfg, outPath)
 	if err != nil {
 		return 0, err
 	}
 	n, rerr := RunDB2(string(card), src, out, cfg)
-	return finishOutput(out, outPath, n, rerr)
+	return finishOutput(out, cfg, outPath, n, rerr)
 }
 
 // wrapGzip returns a gunzipping reader if the stream begins with the gzip magic
@@ -257,38 +231,44 @@ func wrapGzip(r io.Reader, force bool) (io.Reader, error) {
 func RunFilesWithConfig(copybookPath, dataPath, outPath string, cfg config.Config) (int, error) {
 	cb := cfg.CopybookContents
 	if cb == "" {
-		b, err := os.ReadFile(copybookPath)
+		b, err := readRef(cfg, copybookPath)
 		if err != nil {
 			return 0, err
 		}
 		cb = string(b)
 	}
-	f, err := os.Open(dataPath)
-	if err != nil {
-		return 0, err
-	}
-	defer f.Close()
-
-	var in io.Reader = f
+	// Windowing the input needs random access, which for a remote object means
+	// ranged reads rather than fetching the whole thing; without a window, a
+	// plain sequential read is enough and cheaper.
+	var in io.Reader
 	if cfg.FileStartOffset > 0 || cfg.FileEndOffset > 0 {
-		fi, err := f.Stat()
+		f, err := openInputAt(cfg, dataPath)
 		if err != nil {
 			return 0, err
 		}
+		defer f.Close()
+		size := f.Size()
 		start := int64(cfg.FileStartOffset)
-		end := fi.Size() - int64(cfg.FileEndOffset)
-		if start < 0 || end < start || end > fi.Size() {
-			return 0, fmt.Errorf("convert: file offsets [%d,%d] invalid for %d-byte file", cfg.FileStartOffset, cfg.FileEndOffset, fi.Size())
+		end := size - int64(cfg.FileEndOffset)
+		if start < 0 || end < start || end > size {
+			return 0, fmt.Errorf("convert: file offsets [%d,%d] invalid for %d-byte input", cfg.FileStartOffset, cfg.FileEndOffset, size)
 		}
 		in = io.NewSectionReader(f, start, end-start)
+	} else {
+		f, err := openInput(cfg, dataPath)
+		if err != nil {
+			return 0, err
+		}
+		defer f.Close()
+		in = f
 	}
 
-	out, err := createOutput(outPath)
+	out, err := createOutput(cfg, outPath)
 	if err != nil {
 		return 0, err
 	}
 	n, rerr := RunWithConfig(cb, in, out, cfg)
-	return finishOutput(out, outPath, n, rerr)
+	return finishOutput(out, cfg, outPath, n, rerr)
 }
 
 func readerConfig(cfg config.Config, root *copybook.Node) (reader.Config, error) {
@@ -403,22 +383,26 @@ func Run(copybookText string, in io.Reader, out io.Writer, opt Options) (int, er
 
 // RunFiles is a convenience wrapper around Run for on-disk paths.
 func RunFiles(copybookPath, dataPath, outPath string, opt Options) (int, error) {
-	cb, err := os.ReadFile(copybookPath)
+	// The legacy Options API carries no storage settings, so remote references
+	// work here only where the ambient credential chain is enough. Callers that
+	// need endpoints, accounts or Kerberos use RunFilesWithConfig.
+	var cfg config.Config
+	cb, err := readRef(cfg, copybookPath)
 	if err != nil {
 		return 0, err
 	}
-	in, err := os.Open(dataPath)
+	in, err := openInput(cfg, dataPath)
 	if err != nil {
 		return 0, err
 	}
 	defer in.Close()
 
-	out, err := createOutput(outPath)
+	out, err := createOutput(cfg, outPath)
 	if err != nil {
 		return 0, err
 	}
 	n, rerr := Run(string(cb), in, out, opt)
-	return finishOutput(out, outPath, n, rerr)
+	return finishOutput(out, cfg, outPath, n, rerr)
 }
 
 // DeriveRecordLength parses the copybook and returns its fixed record length.
