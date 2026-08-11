@@ -57,8 +57,23 @@ func NewWriter(out io.Writer, root *copybook.Node, dec *encoding.Decoder, opt ca
 	if err != nil {
 		return nil, fmt.Errorf("avrow: opening the container file: %w", err)
 	}
+	// An OCF block is not an Arrow batch, and sizing it like one is expensive.
+	// Arrow fills columnar builders, where 8192 rows is a cheap default; Avro
+	// holds every pending row as a map[string]any with one entry per field, so
+	// a block of 8192 rows of a wide copybook is tens of thousands of live map
+	// entries per shard, and the allocation churn turns into GC pressure.
+	//
+	// Measured on a 370-field copybook, 100 MiB across 8 shards: 8192 rows took
+	// 20.9s and peaked at 14.4 GB, 1024 took 5.9s at 4.3 GB, 128 took 5.9s at
+	// 0.6 GB. Below about 1024 the time curve is flat and only memory falls, so the
+	// block is capped well below it rather than following -batch (an Arrow
+	// setting) upwards. A caller asking for something smaller is still honoured.
+	const maxBlockRows = 256
 	if batchSize <= 0 {
-		batchSize = 8192
+		batchSize = 512
+	}
+	if batchSize > maxBlockRows {
+		batchSize = maxBlockRows
 	}
 	return &Writer{
 		root: root, dec: dec, opt: opt, schema: schema, ocf: ocf,

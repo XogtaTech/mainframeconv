@@ -54,7 +54,7 @@ func RunFilesSharded(copybookPath, dataPath, outDir string, cfg config.Config, n
 		return 0, err
 	}
 	if !shardable {
-		return RunFilesWithConfig(copybookPath, dataPath, storage.Join(outDir, "part-00000.parquet"), cfg)
+		return RunFilesWithConfig(copybookPath, dataPath, storage.Join(outDir, "part-00000"+partExt(cfg)), cfg)
 	}
 
 	// Ranged reads: each shard fetches only its own span, so a sharded run
@@ -92,7 +92,7 @@ func RunFilesSharded(copybookPath, dataPath, outDir string, cfg config.Config, n
 			}
 			// SectionReader uses ReadAt, which is safe for concurrent use.
 			sr := io.NewSectionReader(f, start, end-start)
-			part := storage.Join(outDir, fmt.Sprintf("part-%05d.parquet", i))
+			part := storage.Join(outDir, fmt.Sprintf("part-%05d%s", i, partExt(cfg)))
 			out, err := createOutput(cfg, part)
 			if err != nil {
 				results[i] = res{0, err}

@@ -109,7 +109,7 @@ func RunFilesParted(copybookPath, dataPath, outDir string, cfg config.Config, ta
 	var cur *parquetw.Writer
 	var curFile io.WriteCloser
 	openPart := func() error {
-		f, err := createOutput(cfg, storage.Join(outDir, fmt.Sprintf("part-%05d.parquet", partIdx)))
+		f, err := createOutput(cfg, storage.Join(outDir, fmt.Sprintf("part-%05d%s", partIdx, partExt(cfg))))
 		if err != nil {
 			return err
 		}

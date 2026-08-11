@@ -4,6 +4,7 @@ import (
 	"context"
 	"io"
 	"os"
+	"strings"
 
 	"bitbucket.agile.bns/scm/gcfoi/mainframeconv/config"
 	"bitbucket.agile.bns/scm/gcfoi/mainframeconv/storage"
@@ -85,4 +86,23 @@ func finishOutput(w io.WriteCloser, cfg config.Config, ref string, n int, err er
 		return 0, err
 	}
 	return n, nil
+}
+
+// partExt is the file extension for the configured output format. Sharded and
+// parted runs write many files, and naming an Avro part "part-00000.parquet"
+// is the same mislabelling as writing Parquet to a name ending .csv: every
+// tool that trusts the extension is then wrong about the contents.
+func partExt(cfg config.Config) string {
+	switch strings.ToLower(strings.TrimSpace(cfg.OutputFormat)) {
+	case "avro":
+		return ".avro"
+	case "csv":
+		return ".csv"
+	case "json":
+		return ".json"
+	case "jsonl", "ndjson":
+		return ".jsonl"
+	default:
+		return ".parquet"
+	}
 }
