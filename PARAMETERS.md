@@ -77,7 +77,7 @@ Legend: **yes** supported · **partial** partially supported · **no** missing �
 |---|---|---|
 | `schema_retention_policy` collapse_root | default behaviour | partial — collapse only, no option to keep |
 | `schema_retention_policy` keep_original | `-O schema_retention_policy=keep_original` | yes |
-| `drop_group_fillers` / `drop_value_fillers` | `-O drop_*_fillers=true` | yes — (fillers also auto-renamed) |
+| `drop_group_fillers` / `drop_value_fillers` | `-O drop_*_fillers=true` | yes — (fillers also auto-renamed); **off by default here, on in Cobrix** — see USERGUIDE "FILLERs" before matching them up |
 | `filler_naming_policy` | — | no |
 | `non_terminals` (keep group as string) | `-O non_terminals=NAME` | yes |
 | `string_trimming_policy` both/none/left/right | `-O string_trimming_policy` | yes — (keep_all ≈ none) |

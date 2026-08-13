@@ -366,6 +366,35 @@ Kept by default, renamed `filler_1`, `filler_2`, …. Drop them:
 -O drop_value_fillers=true -O drop_group_fillers=true
 ```
 
+**Whether that is safe depends on how you are reading the file.** FILLER does not
+mean "padding"; it means "not named by this layout". Those bytes may be reserved
+space, or they may be live data that a different layout names — and on a copybook
+with REDEFINES they usually are.
+
+Drop them when you are reading one view at a time — a segment discriminator
+(`-O segment_field`, `-O redefine_segment_id_map`) or a single redefine view. The
+FILLER in the view you selected belongs to the segments you did not select, so it
+carries nothing you can use, and dropping it removes a wide column of noise.
+
+Keep them when you are reading a multi-view copybook flat, with one layout applied
+to every record. There the FILLER in your layout is another segment's real data,
+and dropping it discards those bytes with nothing to show that it happened.
+
+`CIOICCPY` is the worked example. Its three views — `DHS-CASH-DEMAND-SUMMARY`,
+`TAS-TERM-SUMMARY-REC` and `CI-CUSTOMER-PLAN-ACCOUNT-INFO` — all redefine the same
+1000 bytes, and the DHS view ends with `FILLER PIC X(509)`. Over half that record
+is FILLER in one view and named fields in the other two. Read it flat with fillers
+dropped and every TAS and CI field past the DHS tail is gone.
+
+Expect the setting to move output size a lot on such copybooks, in both directions:
+the columns it removes are as wide as the fields they shadow, and they hold real
+data rather than blanks, so they do not compress away. Size is a poor reason to
+choose here — decide on whether you are selecting a view, then live with the size.
+
+Note when comparing against Spark + Cobrix: Cobrix drops FILLERs by default, so
+the same copybook yields fewer columns there than here. Line the setting up before
+concluding that two schemas or two output sizes disagree.
+
 ### Free-format copybooks
 
 Line format is detected automatically. Force it if a copybook is unusual:
