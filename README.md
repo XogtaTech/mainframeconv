@@ -396,6 +396,13 @@ Scaled numerics never pass through a float: the library hands them over as exact
 decimal strings, which become the decimal logical type's unscaled value
 directly.
 
+Avro requires the fields of a record to have distinct names, and COBOL does not:
+a group can hold two `FILLER`s, the same data name twice, or names such as
+`CUST-ID` and `CUST_ID` that collide once hyphens become underscores. Where that
+happens the second and later fields take a numeric suffix — `cust_id`,
+`cust_id2`, `cust_id3` — in copybook order. Names are made unique within one
+record only, so the same name reused in a different group is left alone.
+
 ### Why CSV fails instead of flattening
 
 A copybook with a group or an `OCCURS` array has no faithful CSV representation.

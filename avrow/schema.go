@@ -32,7 +32,12 @@ const (
 
 // encField mirrors one schema field and knows how to tag its value.
 type encField struct {
-	name     string // sanitized output name
+	name string // output name, unique among its siblings
+	// src is the key canon puts this field under in a decoded row, which is
+	// plain sanitize(node name). It is separate from name because Avro requires
+	// sibling field names to be unique and canon has no such rule: where two
+	// siblings sanitize alike, name carries a suffix and src does not.
+	src      string
 	kind     avroKind
 	branch   string // union branch name for a non-null value
 	scale    int    // kindDecimal only
@@ -66,13 +71,14 @@ func BuildSchema(root *copybook.Node, recordName string, strictDecimal, displayS
 		recordName = "Record"
 	}
 	names := &nameSet{seen: map[string]bool{}}
+	fieldNames := &nameSet{seen: map[string]bool{}}
 	fields := make([]encField, 0, len(root.Children))
 	jsonFields := make([]any, 0, len(root.Children))
 	for _, c := range root.Children {
 		if c.Drop {
 			continue
 		}
-		ef, jf := fieldFor(c, names, strictDecimal, displayString)
+		ef, jf := fieldFor(c, names, fieldNames, strictDecimal, displayString)
 		fields = append(fields, ef)
 		jsonFields = append(jsonFields, jf)
 	}
@@ -91,7 +97,10 @@ func BuildSchema(root *copybook.Node, recordName string, strictDecimal, displayS
 	return &Schema{JSON: string(b), fields: fields}, nil
 }
 
-// nameSet keeps generated record names unique, which Avro requires.
+// nameSet hands out unique names by suffixing a counter onto any repeat. Avro
+// requires uniqueness in two separate scopes, so there is one set for record
+// type names spanning the whole schema, and one per record for its own field
+// names — a name used as a field in two different groups is not a clash.
 type nameSet struct{ seen map[string]bool }
 
 func (n *nameSet) take(base string) string {
@@ -104,13 +113,19 @@ func (n *nameSet) take(base string) string {
 }
 
 // fieldFor returns the encoder and the JSON schema fragment for one node.
-func fieldFor(n *copybook.Node, names *nameSet, strictDecimal, displayString bool) (encField, map[string]any) {
+// fieldNames belongs to the record this node is a field of, and makes the
+// output name unique within it; src keeps the unsuffixed name canon uses.
+func fieldFor(n *copybook.Node, names, fieldNames *nameSet, strictDecimal, displayString bool) (encField, map[string]any) {
 	inner, innerJSON := typeFor(n, names, strictDecimal, displayString)
+
+	src := sanitize(n.Name)
+	out := fieldNames.take(src)
 
 	if n.Occurs > 1 || n.DependingOn != "" {
 		elem := inner
 		arr := encField{
-			name:   sanitize(n.Name),
+			name:   out,
+			src:    src,
 			kind:   kindArray,
 			branch: "array",
 			elem:   &elem,
@@ -120,14 +135,14 @@ func fieldFor(n *copybook.Node, names *nameSet, strictDecimal, displayString boo
 			"items": nullable(innerJSON),
 		}
 		return arr, map[string]any{
-			"name":    sanitize(n.Name),
+			"name":    out,
 			"type":    nullable(arrJSON),
 			"default": nil,
 		}
 	}
-	inner.name = sanitize(n.Name)
+	inner.name, inner.src = out, src
 	return inner, map[string]any{
-		"name":    sanitize(n.Name),
+		"name":    out,
 		"type":    nullable(innerJSON),
 		"default": nil,
 	}
@@ -137,13 +152,16 @@ func fieldFor(n *copybook.Node, names *nameSet, strictDecimal, displayString boo
 func typeFor(n *copybook.Node, names *nameSet, strictDecimal, displayString bool) (encField, any) {
 	if n.IsGroup() {
 		recName := avroName(names.take(sanitize(n.Name)))
+		// A fresh scope: this group's fields only have to be unique among
+		// themselves, not against fields of any enclosing or sibling record.
+		groupFields := &nameSet{seen: map[string]bool{}}
 		children := make([]encField, 0, len(n.Children))
 		jsonFields := make([]any, 0, len(n.Children))
 		for _, c := range n.Children {
 			if c.Drop {
 				continue
 			}
-			ef, jf := fieldFor(c, names, strictDecimal, displayString)
+			ef, jf := fieldFor(c, names, groupFields, strictDecimal, displayString)
 			children = append(children, ef)
 			jsonFields = append(jsonFields, jf)
 		}

@@ -215,7 +215,9 @@ func (w *Writer) Close() error {
 func encodeRecordInto(fields []encField, rb *recBuf, row map[string]any) (map[string]any, error) {
 	for i := range fields {
 		f := &fields[i]
-		v, err := encodeValueInto(f, &rb.kids[i], row[f.name])
+		// Read under canon's key, write under the schema's: the two differ when
+		// a sibling name collided and the schema name carries a suffix.
+		v, err := encodeValueInto(f, &rb.kids[i], row[f.src])
 		if err != nil {
 			return nil, fmt.Errorf("field %q: %w", f.name, err)
 		}
