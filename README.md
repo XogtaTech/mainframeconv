@@ -339,6 +339,16 @@ native nested objects in JSON.
 - `COMP-1` / `COMP-2` → `float32` / `float64`
 - COBOL `NAME-LIKE-THIS` → `name_like_this` (snake_case) column names
 
+Column names are made distinct within each struct. COBOL allows what Parquet
+readers cannot disambiguate — two `FILLER`s in a group, the same data name
+twice, or `CUST-ID` beside `CUST_ID` once hyphens become underscores — so the
+second and later columns take a numeric suffix (`cust_id`, `cust_id2`) in
+copybook order. The same applies to generated columns: if a copybook already
+has a `RECORD-ID`, its column keeps that name and `-generate-record-id` emits
+`record_id2`. Names are made unique within one struct only, so a name reused in
+a different group is left alone, and `field_code_page` is still keyed by the
+plain copybook name rather than the suffixed one.
+
 ### Record formats
 
 - **fixed (FB)** — every record is the copybook length (auto-derived, or set `-reclen`).

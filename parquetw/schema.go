@@ -1,6 +1,7 @@
 package parquetw
 
 import (
+	"fmt"
 	"strings"
 
 	"github.com/apache/arrow-go/v18/arrow"
@@ -20,32 +21,38 @@ import (
 //	group item              -> struct
 //	OCCURS n                -> list<element>
 func BuildSchema(root *copybook.Node, strictDecimal, displayString bool) *arrow.Schema {
+	names := newNameSet()
 	fields := make([]arrow.Field, 0, len(root.Children))
 	for _, c := range root.Children {
 		if c.Drop {
 			continue
 		}
-		fields = append(fields, fieldFor(c, strictDecimal, displayString))
+		fields = append(fields, fieldFor(c, names, strictDecimal, displayString))
 	}
 	return arrow.NewSchema(fields, nil)
 }
 
-func fieldFor(n *copybook.Node, strictDecimal, displayString bool) arrow.Field {
+// fieldFor builds one column. names belongs to the struct this node is a field
+// of and keeps the column name distinct within it.
+func fieldFor(n *copybook.Node, names *nameSet, strictDecimal, displayString bool) arrow.Field {
 	dt := dataTypeFor(n, strictDecimal, displayString)
 	if n.Occurs > 1 || n.DependingOn != "" {
 		dt = arrow.ListOf(dt)
 	}
-	return arrow.Field{Name: sanitize(n.Name), Type: dt, Nullable: true}
+	return arrow.Field{Name: names.take(sanitize(n.Name)), Type: dt, Nullable: true}
 }
 
 func dataTypeFor(n *copybook.Node, strictDecimal, displayString bool) arrow.DataType {
 	if n.IsGroup() {
+		// A fresh scope: a struct's fields only have to be distinct among
+		// themselves, so a name reused in another group is left alone.
+		groupNames := newNameSet()
 		children := make([]arrow.Field, 0, len(n.Children))
 		for _, c := range n.Children {
 			if c.Drop {
 				continue
 			}
-			children = append(children, fieldFor(c, strictDecimal, displayString))
+			children = append(children, fieldFor(c, groupNames, strictDecimal, displayString))
 		}
 		return arrow.StructOf(children...)
 	}
@@ -97,4 +104,37 @@ func dataTypeFor(n *copybook.Node, strictDecimal, displayString bool) arrow.Data
 // SQL engines (Spark, Databricks, Trino) handle without quoting.
 func sanitize(name string) string {
 	return strings.ToLower(strings.ReplaceAll(name, "-", "_"))
+}
+
+// nameSet hands out names that are distinct within one struct, suffixing a
+// counter onto any repeat. COBOL lets a group hold two FILLERs, the same data
+// name twice, or names such as CUST-ID and CUST_ID that only collide once
+// sanitize maps the hyphen to an underscore. Parquet does not reject duplicate
+// column names, so without this the file is written happily and the ambiguity
+// surfaces later, in whichever engine reads it — worse than an error.
+//
+// Only the column name is affected. Values are placed into the builders by
+// position, and field_code_page is keyed by the plain sanitized copybook name,
+// so a suffix here changes nothing about how a record is decoded.
+type nameSet struct{ seen map[string]bool }
+
+func newNameSet() *nameSet { return &nameSet{seen: map[string]bool{}} }
+
+func (n *nameSet) take(base string) string {
+	name := base
+	for i := 2; n.seen[name]; i++ {
+		name = fmt.Sprintf("%s%d", base, i)
+	}
+	n.seen[name] = true
+	return name
+}
+
+// seed registers names already in use so later take calls avoid them. The
+// generated columns (_debug, _raw, seg_id0, record_id, record_bytes) are
+// siblings of the data columns, and a copybook is free to contain a field
+// called RECORD-ID.
+func (n *nameSet) seed(fields []arrow.Field) {
+	for _, f := range fields {
+		n.seen[f.Name] = true
+	}
 }

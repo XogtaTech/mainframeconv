@@ -127,6 +127,12 @@ func NewWriter(w io.Writer, root *copybook.Node, dec *encoding.Decoder, codec co
 		fields = append(fields, dataFields...)
 	}
 
+	// The columns appended below are siblings of the data columns, so they draw
+	// from the same scope: the data columns keep the names the copybook asked
+	// for, and a generated column that would clash takes the suffix.
+	names := newNameSet()
+	names.seed(fields)
+
 	// debug hex + non-terminal raw columns (top-level)
 	var debugNodes, nontermNodes []*copybook.Node
 	ntset := map[string]bool{}
@@ -139,7 +145,7 @@ func NewWriter(w io.Writer, root *copybook.Node, dec *encoding.Decoder, codec co
 		}
 		if bhv.Debug {
 			debugNodes = append(debugNodes, c)
-			fields = append(fields, arrow.Field{Name: sanitize(c.Name) + "_debug", Type: arrow.BinaryTypes.String, Nullable: true})
+			fields = append(fields, arrow.Field{Name: names.take(sanitize(c.Name) + "_debug"), Type: arrow.BinaryTypes.String, Nullable: true})
 		}
 	}
 	for _, c := range root.Children {
@@ -148,26 +154,26 @@ func NewWriter(w io.Writer, root *copybook.Node, dec *encoding.Decoder, codec co
 		}
 		if ntset[strings.ToUpper(c.Name)] {
 			nontermNodes = append(nontermNodes, c)
-			fields = append(fields, arrow.Field{Name: sanitize(c.Name) + "_raw", Type: arrow.BinaryTypes.String, Nullable: true})
+			fields = append(fields, arrow.Field{Name: names.take(sanitize(c.Name) + "_raw"), Type: arrow.BinaryTypes.String, Nullable: true})
 		}
 	}
 
 	if bhv.SegmentIdLevel0 != "" {
 		if bhv.SegmentIdPrefix != "" {
 			fields = append(fields,
-				arrow.Field{Name: "seg_id0", Type: arrow.BinaryTypes.String},
-				arrow.Field{Name: "seg_id1", Type: arrow.BinaryTypes.String, Nullable: true})
+				arrow.Field{Name: names.take("seg_id0"), Type: arrow.BinaryTypes.String},
+				arrow.Field{Name: names.take("seg_id1"), Type: arrow.BinaryTypes.String, Nullable: true})
 		} else {
 			fields = append(fields,
-				arrow.Field{Name: "seg_id0", Type: arrow.PrimitiveTypes.Int64},
-				arrow.Field{Name: "seg_id1", Type: arrow.PrimitiveTypes.Int64, Nullable: true})
+				arrow.Field{Name: names.take("seg_id0"), Type: arrow.PrimitiveTypes.Int64},
+				arrow.Field{Name: names.take("seg_id1"), Type: arrow.PrimitiveTypes.Int64, Nullable: true})
 		}
 	}
 	if bhv.GenerateRecordId {
-		fields = append(fields, arrow.Field{Name: "record_id", Type: arrow.PrimitiveTypes.Int64})
+		fields = append(fields, arrow.Field{Name: names.take("record_id"), Type: arrow.PrimitiveTypes.Int64})
 	}
 	if bhv.GenerateRecordBytes {
-		fields = append(fields, arrow.Field{Name: "record_bytes", Type: arrow.BinaryTypes.String})
+		fields = append(fields, arrow.Field{Name: names.take("record_bytes"), Type: arrow.BinaryTypes.String})
 	}
 	schema := arrow.NewSchema(fields, nil)
 	cw := &countWriter{w: w}

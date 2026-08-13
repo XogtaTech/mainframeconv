@@ -60,16 +60,20 @@ func newNestWriter(w io.Writer, root *copybook.Node, dec *encoding.Decoder, code
 
 	fields := append([]arrow.Field{}, dataFields...)
 	childrenCol := len(dataFields)
+	// Same scope as the data columns, so a copybook field called CHILDREN or
+	// RECORD-ID keeps its name and the generated column takes the suffix.
+	names := newNameSet()
+	names.seed(fields)
 	if nestJSON {
-		fields = append(fields, arrow.Field{Name: "children_json", Type: arrow.BinaryTypes.String, Nullable: true})
+		fields = append(fields, arrow.Field{Name: names.take("children_json"), Type: arrow.BinaryTypes.String, Nullable: true})
 	} else {
-		fields = append(fields, arrow.Field{Name: "children", Type: arrow.ListOf(arrow.StructOf(dataFields...)), Nullable: true})
+		fields = append(fields, arrow.Field{Name: names.take("children"), Type: arrow.ListOf(arrow.StructOf(dataFields...)), Nullable: true})
 	}
 	if bhv.GenerateRecordId {
-		fields = append(fields, arrow.Field{Name: "record_id", Type: arrow.PrimitiveTypes.Int64})
+		fields = append(fields, arrow.Field{Name: names.take("record_id"), Type: arrow.PrimitiveTypes.Int64})
 	}
 	if bhv.GenerateRecordBytes {
-		fields = append(fields, arrow.Field{Name: "record_bytes", Type: arrow.BinaryTypes.String})
+		fields = append(fields, arrow.Field{Name: names.take("record_bytes"), Type: arrow.BinaryTypes.String})
 	}
 	schema := arrow.NewSchema(fields, nil)
 
