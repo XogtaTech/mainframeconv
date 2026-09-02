@@ -6,8 +6,8 @@ import (
 	"os"
 	"strings"
 
-	"bitbucket.agile.bns/scm/gcfoi/mainframeconv/config"
-	"bitbucket.agile.bns/scm/gcfoi/mainframeconv/storage"
+	"github.com/xogtatech/mainframeconv/config"
+	"github.com/xogtatech/mainframeconv/storage"
 )
 
 // Inputs and outputs are references, not paths: a local path, or a bucket URL.

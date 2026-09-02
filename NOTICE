@@ -1,14 +1,10 @@
 mainframeconv
-Copyright 2026 The Bank of Nova Scotia (Scotiabank)
-Global Corporate Functions
+Copyright 2026 Xogta Technologies Limited
 
-Authored by Rajesh Veerepalli
-Director, Operational Integrations
-Global Corporate Functions
-The Bank of Nova Scotia (Scotiabank)
+Authored by Rajesh Veerepalli.
 
-This product includes software developed at Scotiabank, Global Corporate
-Functions, and is contributed to the community under the Apache License 2.0.
+This product includes software developed by Xogta Technologies Limited, and is
+contributed to the community under the Apache License 2.0.
 
 mainframeconv is an independent, clean-room Go implementation written from the
 COBOL and EBCDIC specifications. No third-party source code is used or copied.
@@ -18,7 +14,7 @@ Decode engine
 ------------------------------------------------------------------------------
 Mainframe decoding — copybook parsing, EBCDIC/DBCS code pages, packed/zoned/
 binary/HFP/DECFLOAT numerics and DB2 UNLOAD schemas — is performed by the
-gomainframe library (github.com/XogtaTech/gomainframe), Apache-2.0.
+gomainframe library (github.com/xogtatech/gomainframe), Apache-2.0.
 
 ------------------------------------------------------------------------------
 Third-party components

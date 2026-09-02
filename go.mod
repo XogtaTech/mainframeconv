@@ -1,4 +1,4 @@
-module bitbucket.agile.bns/scm/gcfoi/mainframeconv
+module github.com/xogtatech/mainframeconv
 
 go 1.25.0
 

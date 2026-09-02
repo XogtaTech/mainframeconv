@@ -22,7 +22,7 @@ behaviour deliberately.
 > error that says so and points at Parquet — the closest equivalent, and read by
 > Hive, Spark, Impala and Trino alike.
 
-> **Built on [gomainframe](https://github.com/XogtaTech/gomainframe).** The
+> **Built on [gomainframe](https://github.com/xogtatech/gomainframe).** The
 > decode engine — copybook parsing, EBCDIC/DBCS, every numeric format, DB2
 > schemas — lives in that standalone library (stdlib + `x/text`, nothing else).
 > mainframeconv adds the output writers on top. To decode mainframe data into
@@ -59,38 +59,27 @@ storage code is reached and nothing is dialled.
 ## Repository
 
 ```
-Browse   https://bitbucket.agile.bns/projects/GCFOI/repos/mainframeconv
-Clone    https://bitbucket.agile.bns/scm/gcfoi/mainframeconv.git
-Import   bitbucket.agile.bns/scm/gcfoi/mainframeconv
+Browse   https://github.com/xogtatech/mainframeconv
+Clone    https://github.com/xogtatech/mainframeconv.git
+Import   github.com/xogtatech/mainframeconv
 ```
 
-The import path is the *clone* path (`/scm/<project>/<repo>`), not the browse
-path — Bitbucket Data Center serves them at different URLs, and the Go tool
-resolves modules against the clone path. It is lower-cased because Go module
-paths are case-sensitive and an upper-case element is escaped in the module
-cache.
+The import path is lower-cased throughout, because Go module paths are
+case-sensitive and an upper-case element is escaped in the module cache.
 
-Consuming it from another Go module inside the bank:
+Consuming it from another Go module:
 
 ```bash
-export GOPRIVATE=bitbucket.agile.bns/*      # skip the public proxy and checksum DB
-export GOFLAGS=-mod=mod
-go get bitbucket.agile.bns/scm/gcfoi/mainframeconv
+go get github.com/xogtatech/mainframeconv
 ```
-
-If the Bitbucket host does not serve a `go-import` meta tag, append `.git` to
-the import path so the Go tool resolves the repository directly, or route the
-module through the internal Artifactory Go proxy.
 
 ## Provenance
 
-Copyright 2026 **The Bank of Nova Scotia (Scotiabank)**, Global Corporate Functions.
+Copyright 2026 **Xogta Technologies Limited**.
 
-Authored by **Rajesh Veerepalli**, Director, Operational Integrations, Global
-Corporate Functions, The Bank of Nova Scotia.
+Authored by **Rajesh Veerepalli**.
 
-Contributed to the community under the **Apache License 2.0**. See `LICENSE` and
-`NOTICE`.
+Released under the **Apache License 2.0**. See `LICENSE` and `NOTICE`.
 
 ---
 
@@ -114,21 +103,15 @@ go build ./cmd/mainframeconv  # or: make build   (static, versioned binary)
 Requires Go 1.22+. The result is a single static binary with no runtime
 dependencies. Prebuilt cross-platform archives: see [releases](#building--cross-platform-releases).
 
-### Behind an internal module proxy
+### Behind a module proxy
 
 All dependencies are public modules fetched the normal way. Where outbound
-access goes through Artifactory (or another Go module proxy), point `GOPROXY` at
-it and mark this repository private so the tool does not try to resolve it
-through the public proxy or checksum database:
+access goes through an internal Go module proxy, point `GOPROXY` at it:
 
 ```bash
-export GOPROXY=https://<artifactory-host>/artifactory/api/go/go,direct
-export GOPRIVATE=bitbucket.agile.bns/*
+export GOPROXY=https://<proxy-host>/api/go/go,direct
 go mod download
 ```
-
-`GONOSUMDB`/`GONOSUMCHECK` are not needed — `GOPRIVATE` already covers the
-checksum database for the paths it matches.
 
 ## Quick start
 
@@ -187,7 +170,7 @@ Two option styles: a small typed `Options` for common cases, or a full
 `config.Config` (built from a `-O`-style map) for everything.
 
 ```go
-import "bitbucket.agile.bns/scm/gcfoi/mainframeconv/convert"
+import "github.com/xogtatech/mainframeconv/convert"
 
 // Simple: typed options.
 opt := convert.Default()
@@ -203,7 +186,7 @@ For the full option surface, build a `config.Config` and use the `*WithConfig`
 entry points:
 
 ```go
-import "bitbucket.agile.bns/scm/gcfoi/mainframeconv/config"
+import "github.com/xogtatech/mainframeconv/config"
 
 cfg, err := config.FromOptions(map[string]string{
     "ebcdic_code_page":         "cp500",

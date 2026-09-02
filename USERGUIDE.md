@@ -721,8 +721,8 @@ mainframeconv -loadcard cust.ctl -data cust.dat -out cust.parquet \
 
 ```go
 import (
-    "bitbucket.agile.bns/scm/gcfoi/mainframeconv/config"
-    "bitbucket.agile.bns/scm/gcfoi/mainframeconv/convert"
+    "github.com/xogtatech/mainframeconv/config"
+    "github.com/xogtatech/mainframeconv/convert"
 )
 
 cfg := config.Default()

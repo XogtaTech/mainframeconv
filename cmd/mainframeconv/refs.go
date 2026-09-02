@@ -4,8 +4,8 @@ import (
 	"context"
 	"io"
 
-	"bitbucket.agile.bns/scm/gcfoi/mainframeconv/config"
-	"bitbucket.agile.bns/scm/gcfoi/mainframeconv/storage"
+	"github.com/xogtatech/mainframeconv/config"
+	"github.com/xogtatech/mainframeconv/storage"
 )
 
 // The CLI reads its copybook and LOAD card through the same layer as the data,

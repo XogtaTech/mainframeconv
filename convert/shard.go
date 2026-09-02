@@ -5,9 +5,9 @@ import (
 	"io"
 	"sync"
 
-	"bitbucket.agile.bns/scm/gcfoi/mainframeconv/config"
-	"bitbucket.agile.bns/scm/gcfoi/mainframeconv/index"
-	"bitbucket.agile.bns/scm/gcfoi/mainframeconv/storage"
+	"github.com/xogtatech/mainframeconv/config"
+	"github.com/xogtatech/mainframeconv/index"
+	"github.com/xogtatech/mainframeconv/storage"
 	"github.com/xogtatech/gomainframe/copybook"
 	"github.com/xogtatech/gomainframe/reader"
 )

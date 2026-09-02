@@ -1,7 +1,7 @@
 # mainframeconv — Architecture & Design Decisions
 
 **Component:** mainframeconv — EBCDIC mainframe files → Parquet / Avro / CSV / JSON
-**Module:** `bitbucket.agile.bns/scm/gcfoi/mainframeconv`
+**Module:** `github.com/xogtatech/mainframeconv`
 **Depends on:** `gomainframe` (decode engine), `arrow-go` (Parquet), `goavro` (Avro)
 **License:** Apache-2.0
 **Status:** Full option-surface coverage in the decode path; the Parquet and Avro writers cover all options.
@@ -337,8 +337,8 @@ level). Default is strict (halt/fail).
 deliberate choice, and what was tolerated is auditable.
 
 ### ADR-13 — Standalone package, no platform coupling
-**Context.** mainframeconv is contributed to Scotiabank, Global Corporate
-Functions, and hosted at `bitbucket.agile.bns/projects/GCFOI/repos/mainframeconv`.
+**Context.** mainframeconv is developed by Xogta Technologies Limited and
+hosted at `github.com/xogtatech/mainframeconv`.
 It must remain useful to anyone converting mainframe extracts, not only to one
 platform or pipeline.
 **Decision.** No platform, catalog, orchestrator or vendor names in code,

@@ -12,8 +12,8 @@ import (
 
 	"github.com/apache/arrow-go/v18/parquet/compress"
 
-	"bitbucket.agile.bns/scm/gcfoi/mainframeconv/config"
-	"bitbucket.agile.bns/scm/gcfoi/mainframeconv/parquetw"
+	"github.com/xogtatech/mainframeconv/config"
+	"github.com/xogtatech/mainframeconv/parquetw"
 	"github.com/xogtatech/gomainframe/copybook"
 	"github.com/xogtatech/gomainframe/db2"
 	"github.com/xogtatech/gomainframe/encoding"

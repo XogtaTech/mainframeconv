@@ -28,9 +28,9 @@ import (
 	"os"
 	"strings"
 
-	"bitbucket.agile.bns/scm/gcfoi/mainframeconv/config"
-	"bitbucket.agile.bns/scm/gcfoi/mainframeconv/convert"
-	"bitbucket.agile.bns/scm/gcfoi/mainframeconv/storage"
+	"github.com/xogtatech/mainframeconv/config"
+	"github.com/xogtatech/mainframeconv/convert"
+	"github.com/xogtatech/mainframeconv/storage"
 	"github.com/xogtatech/gomainframe/canon"
 )
 
@@ -152,9 +152,8 @@ func main() {
 
 	if *showVersion {
 		fmt.Printf("mainframeconv %s\n", version)
-		fmt.Println("Copyright 2026 The Bank of Nova Scotia (Scotiabank), Global Corporate Functions")
-		fmt.Println("Authored by Rajesh Veerepalli, Director, Operational Integrations,")
-		fmt.Println("Global Corporate Functions. Apache-2.0.")
+		fmt.Println("Copyright 2026 Xogta Technologies Limited")
+		fmt.Println("Authored by Rajesh Veerepalli. Apache-2.0.")
 		return
 	}
 

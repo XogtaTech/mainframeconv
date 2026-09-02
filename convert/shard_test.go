@@ -1,7 +1,7 @@
 package convert
 
 import (
-	"bitbucket.agile.bns/scm/gcfoi/mainframeconv/config"
+	"github.com/xogtatech/mainframeconv/config"
 	"os"
 	"path/filepath"
 	"reflect"

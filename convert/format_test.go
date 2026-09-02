@@ -7,7 +7,7 @@ import (
 
 	"github.com/linkedin/goavro/v2"
 
-	"bitbucket.agile.bns/scm/gcfoi/mainframeconv/config"
+	"github.com/xogtatech/mainframeconv/config"
 )
 
 // A flat copybook: every field maps to a single CSV column.
