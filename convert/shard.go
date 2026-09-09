@@ -5,11 +5,11 @@ import (
 	"io"
 	"sync"
 
+	"github.com/xogtatech/gomainframe/copybook"
+	"github.com/xogtatech/gomainframe/reader"
 	"github.com/xogtatech/mainframeconv/config"
 	"github.com/xogtatech/mainframeconv/index"
 	"github.com/xogtatech/mainframeconv/storage"
-	"github.com/xogtatech/gomainframe/copybook"
-	"github.com/xogtatech/gomainframe/reader"
 )
 
 // RunFilesSharded converts a data file into a directory of Parquet part-files,

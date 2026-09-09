@@ -12,13 +12,13 @@ import (
 
 	"github.com/apache/arrow-go/v18/parquet/compress"
 
-	"github.com/xogtatech/mainframeconv/config"
-	"github.com/xogtatech/mainframeconv/parquetw"
 	"github.com/xogtatech/gomainframe/copybook"
 	"github.com/xogtatech/gomainframe/db2"
 	"github.com/xogtatech/gomainframe/encoding"
 	"github.com/xogtatech/gomainframe/lenfield"
 	"github.com/xogtatech/gomainframe/reader"
+	"github.com/xogtatech/mainframeconv/config"
+	"github.com/xogtatech/mainframeconv/parquetw"
 )
 
 // createOutput and finishOutput live in storage.go, because an output is now a

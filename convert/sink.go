@@ -10,12 +10,12 @@ import (
 
 	"github.com/apache/arrow-go/v18/parquet/compress"
 
-	"github.com/xogtatech/mainframeconv/avrow"
-	"github.com/xogtatech/mainframeconv/config"
-	"github.com/xogtatech/mainframeconv/parquetw"
 	"github.com/xogtatech/gomainframe/canon"
 	"github.com/xogtatech/gomainframe/copybook"
 	"github.com/xogtatech/gomainframe/encoding"
+	"github.com/xogtatech/mainframeconv/avrow"
+	"github.com/xogtatech/mainframeconv/config"
+	"github.com/xogtatech/mainframeconv/parquetw"
 )
 
 // Sink consumes raw mainframe records and writes them in some output format.

@@ -28,10 +28,10 @@ import (
 	"os"
 	"strings"
 
+	"github.com/xogtatech/gomainframe/canon"
 	"github.com/xogtatech/mainframeconv/config"
 	"github.com/xogtatech/mainframeconv/convert"
 	"github.com/xogtatech/mainframeconv/storage"
-	"github.com/xogtatech/gomainframe/canon"
 )
 
 type optionFlags map[string]string

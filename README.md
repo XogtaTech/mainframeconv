@@ -456,6 +456,18 @@ python3 tools/ucm2go.py ibm-939_P120-1999.ucm --page cp939 --aliases cp939,ibm93
 
 Full instructions and the common CCSIDs are in [tools/README.md](tools/README.md).
 
+## Checks
+
+```bash
+ci/check.sh
+```
+
+gofmt, vet, build and `go test -race` over every module in the repository,
+plus what the repository has beyond Go. It prints, on success, the list of
+things it does not cover — the live databases, the cloud accounts, the
+fuzzers beyond their seed corpus. A gate that quietly covers less than the
+reader assumes is how a guarantee turns back into a habit.
+
 ## Testing & validation
 
 Correctness rests on an independent, hand-computed oracle — not on matching any

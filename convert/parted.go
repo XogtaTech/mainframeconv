@@ -5,12 +5,12 @@ import (
 	"io"
 	"os"
 
-	"github.com/xogtatech/mainframeconv/config"
-	"github.com/xogtatech/mainframeconv/parquetw"
-	"github.com/xogtatech/mainframeconv/storage"
 	"github.com/xogtatech/gomainframe/copybook"
 	"github.com/xogtatech/gomainframe/encoding"
 	"github.com/xogtatech/gomainframe/reader"
+	"github.com/xogtatech/mainframeconv/config"
+	"github.com/xogtatech/mainframeconv/parquetw"
+	"github.com/xogtatech/mainframeconv/storage"
 )
 
 // codePageFor resolves the decoder code page from config (EBCDIC by default, or
