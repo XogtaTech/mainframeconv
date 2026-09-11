@@ -153,7 +153,7 @@ func main() {
 	if *showVersion {
 		fmt.Printf("mainframeconv %s\n", version)
 		fmt.Println("Copyright 2026 Xogta Technologies Limited")
-		fmt.Println("Authored by Rajesh Veerepalli. Apache-2.0.")
+		fmt.Println("Apache-2.0.")
 		return
 	}
 

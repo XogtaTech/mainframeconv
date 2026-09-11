@@ -77,8 +77,6 @@ go get github.com/xogtatech/mainframeconv
 
 Copyright 2026 **Xogta Technologies Limited**.
 
-Authored by **Rajesh Veerepalli**.
-
 Released under the **Apache License 2.0**. See `LICENSE` and `NOTICE`.
 
 ---
