@@ -68,7 +68,7 @@ non-goal, not a gap.
 | COMP-3 packed | yes | |
 | COMP-3U unsigned packed | yes | Unsigned packed-decimal variant. |
 | COMP-1 / COMP-2 float | partial | IEEE-754 only; no IBM hex floating point. (Backlog 4.) |
-| Implied decimal `V`, scale, `P` scaling positions | partial | `V` + scale done; `P` positional scaling not yet. |
+| Implied decimal `V`, scale, `P` scaling positions | yes | Trailing `P` widens the integer; leading `P` adds to the scale (`PPP9(2)` is `decimal(5,5)`). |
 | SIGN LEADING / SEPARATE | partial | Parsed/handled for zoned; needs its own conformance case. |
 | National `PIC N` / `PIC G` (DBCS) | partial | Parsed and sized (2 bytes/char); decode engine (SI/SO + pure double-byte) built and unit-tested. Needs per-language ICU-generated tables + convert wiring to be end-to-end. |
 | Type-mapping toggles (`strict_integral_precision`, `display_pic_always_string`, PIC X COMP → hex) | no | mainframeconv has a fixed mapping. |
