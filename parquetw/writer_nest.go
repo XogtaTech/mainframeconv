@@ -75,6 +75,9 @@ func newNestWriter(w io.Writer, root *copybook.Node, dec *encoding.Decoder, code
 	if bhv.GenerateRecordBytes {
 		fields = append(fields, arrow.Field{Name: names.take("record_bytes"), Type: arrow.BinaryTypes.String})
 	}
+	if err := checkDecimals(fields); err != nil {
+		return nil, err
+	}
 	schema := arrow.NewSchema(fields, nil)
 
 	cw := &countWriter{w: w}

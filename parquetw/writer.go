@@ -219,6 +219,9 @@ func NewWriter(w io.Writer, root *copybook.Node, dec *encoding.Decoder, codec co
 	if bhv.IcebergFieldIDs {
 		fields = AssignFieldIDs(fields)
 	}
+	if err := checkDecimals(fields); err != nil {
+		return nil, err
+	}
 	schema := arrow.NewSchema(fields, nil)
 	cw := &countWriter{w: w}
 	opts := []parquet.WriterProperty{parquet.WithCompression(codec)}

@@ -680,6 +680,9 @@ func NewFlatWriter(w io.Writer, root *copybook.Node, dec *encoding.Decoder, code
 	if bhv.IcebergFieldIDs {
 		fields = AssignFieldIDs(fields)
 	}
+	if err := checkDecimals(fields); err != nil {
+		return nil, err
+	}
 	schema := arrow.NewSchema(fields, nil)
 
 	sink := newAsyncSink(w)

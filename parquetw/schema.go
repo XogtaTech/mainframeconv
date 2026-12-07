@@ -33,6 +33,31 @@ func BuildSchema(root *copybook.Node, strictDecimal, displayString bool) *arrow.
 	return arrow.NewSchema(fields, nil)
 }
 
+// checkDecimals refuses a decimal Parquet cannot declare (scale above 38, the
+// decimal128 ceiling, or above its precision). arrow-go panics on one while
+// converting the schema; COBOL caps a numeric item at 31 digit positions, P
+// included, so only a malformed PICTURE such as P(40)9 reaches this.
+func checkDecimals(fields []arrow.Field) error {
+	for _, f := range fields {
+		switch t := f.Type.(type) {
+		case *arrow.Decimal128Type:
+			if t.Scale < 0 || t.Scale > t.Precision {
+				return fmt.Errorf("parquetw: field %q needs decimal(%d,%d), which Parquet cannot declare (at most 38 digits, scale within precision)",
+					f.Name, t.Precision, t.Scale)
+			}
+		case *arrow.StructType:
+			if err := checkDecimals(t.Fields()); err != nil {
+				return err
+			}
+		case *arrow.ListType:
+			if err := checkDecimals([]arrow.Field{t.ElemField()}); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
 // fieldIDKey is the Arrow field-metadata key that arrow-go turns into a
 // Parquet field_id. Spelled out rather than imported because pqarrow keeps its
 // copy unexported.
@@ -151,9 +176,16 @@ func dataTypeFor(n *copybook.Node, strictDecimal, displayString bool) arrow.Data
 		return arrow.BinaryTypes.String
 	}
 
-	// effective integer width includes trailing-P scaling (value * 10^ScaleUp).
+	// effective integer width includes trailing-P scaling (value * 10^ScaleUp):
+	// PIC 9(2)PPP holds 42000, so decimal(5,0) / an integer, never a negative
+	// scale. Leading P (PIC PPP9(2), SVPPP9) puts the digits behind assumed
+	// zeros, so the scale (5) exceeds the stored digits (2); Parquet and Arrow
+	// need precision >= scale, and decimal(5,5) holds 0.00042 exactly.
 	effDigits := p.Digits + p.ScaleUp
 	precision := int32(effDigits)
+	if int32(p.Scale) > precision {
+		precision = int32(p.Scale)
+	}
 	if precision > 38 {
 		precision = 38 // decimal128 ceiling; wider values are rare in COBOL
 	}
