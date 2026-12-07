@@ -7,6 +7,7 @@ import (
 	"github.com/apache/arrow-go/v18/arrow/array"
 
 	"github.com/xogtatech/gomainframe/copybook"
+	"github.com/xogtatech/gomainframe/decode"
 	"github.com/xogtatech/gomainframe/encoding"
 )
 
@@ -113,7 +114,7 @@ func rawIntW(n *copybook.Node, cell []byte) (int64, bool) {
 	}
 	// Lenient, as canon's ODO counter read is: the counter's own column is
 	// still decoded strictly, when asked, as it is written.
-	v, err := decodeInteger(n, cell, false)
+	v, err := decodeInteger(n, cell, false, decode.EBCDIC)
 	if err != nil || !v.IsInt64() {
 		return 0, false
 	}

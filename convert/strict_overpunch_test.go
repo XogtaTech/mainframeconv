@@ -298,3 +298,74 @@ func TestStrictOverpunchAgreesAcrossFormats(t *testing.T) {
 		}
 	}
 }
+
+// asciiStrictCases are the U/S/L bytes of ASCII records. Strict ASCII accepts
+// '0'-'9' everywhere and the positive overpunch 'A'-'I' on a signed field's
+// sign position; it rejects what the lenient decode cannot read with the right
+// sign. lenient is what the lenient decode gives ("" where it errors too).
+var asciiStrictCases = []struct {
+	name, u, s, l string
+	lenient       string
+	strict        bool // rejected under strict_sign_overpunch
+}{
+	{"clean", "123", "456", "789", "123,456,789", false},
+	{"positive-overpunch", "123", "45F", "C89", "123,456,389", false},
+	{"unsigned-overpunch", "12C", "456", "789", "123,456,789", true},
+	{"overpunch-off-sign", "123", "4E6", "789", "123,456,789", true},
+	{"negative-overpunch-R", "123", "45R", "789", "123,452,789", true}, // lenient reads -9 as +2
+	{"micro-focus-p", "123", "456", "p89", "123,456,89", true},         // lenient reads -0 as +0
+	{"space-in-unsigned", " 23", "456", "789", "23,456,789", true},
+	{"negative-brace", "123", "45}", "789", "", true}, // lenient cannot decode it either
+}
+
+func TestStrictOverpunchASCIIAgreesAcrossFormats(t *testing.T) {
+	var data bytes.Buffer
+	n := 2 * len(asciiStrictCases)
+	for i := 0; i < n; i++ {
+		c := asciiStrictCases[i%len(asciiStrictCases)]
+		fmt.Fprintf(&data, "%04d%s%s%s", i, c.u, c.s, c.l)
+	}
+	for _, cs := range []string{"ascii", "latin1", "windows-1252"} {
+		for _, strict := range []bool{false, true} {
+			mode := map[bool]string{false: "lenient", true: "strict"}[strict]
+			var want []string
+			for i := 0; i < n; i++ {
+				c := asciiStrictCases[i%len(asciiStrictCases)]
+				if c.lenient == "" || (strict && c.strict) {
+					continue
+				}
+				want = append(want, fmt.Sprintf("%d,%s", i, c.lenient))
+			}
+			for _, o := range strictOutputs {
+				t.Run(cs+"/"+mode+"/"+o.name, func(t *testing.T) {
+					rows, count, err := runStrict(t, o, data.Bytes(), func(c *config.Config) {
+						c.Encoding = config.EncodingASCII
+						c.AsciiCharset = cs
+						c.StrictSignOverpunch = strict
+						c.OnRecordError = "skip"
+					})
+					if err != nil {
+						t.Fatal(err)
+					}
+					if count != len(want) {
+						t.Errorf("reported %d rows, want %d", count, len(want))
+					}
+					if strings.Join(rows, "|") != strings.Join(want, "|") {
+						t.Fatalf("rows\n%s\nwant\n%s", strings.Join(rows, "\n"), strings.Join(want, "\n"))
+					}
+				})
+			}
+		}
+	}
+	// Halt: the first strict reject, the same error in every format.
+	for _, o := range strictOutputs {
+		_, _, err := runStrict(t, o, data.Bytes(), func(c *config.Config) {
+			c.Encoding = config.EncodingASCII
+			c.StrictSignOverpunch = true
+		})
+		want := `writing record 3: canon: field "U" (offset 4, 3 bytes): decode: unexpected sign overpunch (byte 0x43) on unsigned ASCII field`
+		if err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%s: err = %v\nwant %s", o.name, err, want)
+		}
+	}
+}

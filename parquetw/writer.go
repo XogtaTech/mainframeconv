@@ -584,7 +584,7 @@ func appendScalarStrict(b array.Builder, n *copybook.Node, cell []byte, dec *enc
 		// rendered as its digit string, not decoded as EBCDIC text (the sign
 		// overpunch byte would mistranslate).
 		if n.Pic != nil && n.Pic.Category == copybook.CatNumeric {
-			v, err := decodeInteger(n, cell, bhv.StrictOverpunch)
+			v, err := decodeInteger(n, cell, bhv.StrictOverpunch, zonedCharset(dec))
 			if err != nil {
 				return err
 			}
@@ -621,7 +621,7 @@ func appendScalarStrict(b array.Builder, n *copybook.Node, cell []byte, dec *enc
 		return nil
 
 	case *array.Int32Builder:
-		v, err := decodeInteger(n, cell, bhv.StrictOverpunch)
+		v, err := decodeInteger(n, cell, bhv.StrictOverpunch, zonedCharset(dec))
 		if err != nil {
 			return err
 		}
@@ -629,7 +629,7 @@ func appendScalarStrict(b array.Builder, n *copybook.Node, cell []byte, dec *enc
 		return nil
 
 	case *array.Int64Builder:
-		v, err := decodeInteger(n, cell, bhv.StrictOverpunch)
+		v, err := decodeInteger(n, cell, bhv.StrictOverpunch, zonedCharset(dec))
 		if err != nil {
 			return err
 		}
@@ -637,7 +637,7 @@ func appendScalarStrict(b array.Builder, n *copybook.Node, cell []byte, dec *enc
 		return nil
 
 	case *array.Decimal128Builder:
-		v, err := decodeInteger(n, cell, bhv.StrictOverpunch)
+		v, err := decodeInteger(n, cell, bhv.StrictOverpunch, zonedCharset(dec))
 		if err != nil {
 			return err
 		}
@@ -665,16 +665,26 @@ func appendScalarStrict(b array.Builder, n *copybook.Node, cell []byte, dec *enc
 	}
 }
 
+// zonedCharset is the character set a strict zoned check expects, from the
+// decoder for the file's text: ASCII digits for an ASCII-family page, EBCDIC
+// otherwise. canon derives it the same way.
+func zonedCharset(dec *encoding.Decoder) decode.Charset {
+	if dec.IsASCII() {
+		return decode.ASCII
+	}
+	return decode.EBCDIC
+}
+
 // decodeInteger decodes an integer-shaped cell to its unscaled value.
 //
-// strict is strict_sign_overpunch. It goes to the same gomainframe primitive
-// canon calls (decode.DecodeZonedStrict), so the two accept and reject exactly
-// the same bytes, and a strict decode error carries canon's wording — the
-// field's name, offset and width — so a rejected record reads the same whether
-// it was written as Parquet, Avro, CSV or JSON. Without strict nothing changes:
-// DecodeZoned is DecodeZonedStrict(..., false) and its error is passed through
-// as it always was.
-func decodeInteger(n *copybook.Node, cell []byte, strict bool) (*big.Int, error) {
+// strict is strict_sign_overpunch and cs the file's charset. It goes to the
+// same gomainframe primitive canon calls (decode.DecodeZonedCharset), so the
+// two accept and reject exactly the same bytes, and a strict decode error
+// carries canon's wording — the field's name, offset and width — so a rejected
+// record reads the same whether it was written as Parquet, Avro, CSV or JSON.
+// Without strict nothing changes: DecodeZoned is the lenient decode under
+// either charset and its error is passed through as it always was.
+func decodeInteger(n *copybook.Node, cell []byte, strict bool, cs decode.Charset) (*big.Int, error) {
 	signed := n.Pic != nil && n.Pic.Signed
 	var v *big.Int
 	var err error
@@ -683,7 +693,7 @@ func decodeInteger(n *copybook.Node, cell []byte, strict bool) (*big.Int, error)
 		if signed && n.SignSeparate {
 			v, err = decode.DecodeZonedSeparate(cell, n.SignLeading)
 		} else if strict {
-			if v, err = decode.DecodeZonedStrict(cell, signed, n.SignLeading, true); err != nil {
+			if v, err = decode.DecodeZonedCharset(cell, signed, n.SignLeading, true, cs); err != nil {
 				return nil, canonFieldError(n, err)
 			}
 		} else {
