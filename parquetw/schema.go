@@ -4,8 +4,12 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/apache/arrow-go/v18/arrow"
+	"github.com/apache/arrow-go/v18/parquet"
+	"github.com/apache/arrow-go/v18/parquet/pqarrow"
+	"github.com/apache/arrow-go/v18/parquet/schema"
 
 	"github.com/xogtatech/gomainframe/copybook"
 )
@@ -93,6 +97,57 @@ func assignIDs(fields []arrow.Field, next *int) []arrow.Field {
 		out[i] = f
 	}
 	return out
+}
+
+// stampFieldIDs is AssignFieldIDs for a schema about to be written. arrow-go
+// before v18.6.0 writes a field ID only on a leaf column: a struct's or a
+// list's own ID, and a list element's, are dropped on the way into the Parquet
+// schema. Iceberg numbers those fields too, so a nested column written by such
+// a build would silently carry an incomplete set. Refused instead, naming the
+// column; every flat schema, and every schema under a newer arrow-go, is
+// numbered as before.
+func stampFieldIDs(fields []arrow.Field) ([]arrow.Field, error) {
+	if !groupFieldIDsReachParquet() {
+		for _, f := range fields {
+			switch f.Type.(type) {
+			case *arrow.StructType, *arrow.ListType:
+				return nil, fmt.Errorf("parquetw: IcebergFieldIDs cannot number nested column %q: the linked arrow-go "+
+					"drops field IDs on Parquet group nodes (fixed in v18.6.0); require a newer arrow-go", f.Name)
+			}
+		}
+	}
+	return AssignFieldIDs(fields), nil
+}
+
+var (
+	groupIDsOnce sync.Once
+	groupIDsOK   bool
+)
+
+// groupFieldIDsReachParquet probes the linked arrow-go once: does a list of
+// structs keep the IDs of the list, its element and its member?
+func groupFieldIDsReachParquet() bool {
+	groupIDsOnce.Do(func() {
+		probe := AssignFieldIDs([]arrow.Field{{Name: "l", Nullable: true,
+			Type: arrow.ListOf(arrow.StructOf(arrow.Field{Name: "m", Type: arrow.PrimitiveTypes.Int32, Nullable: true}))}})
+		sc, err := pqarrow.ToParquet(arrow.NewSchema(probe, nil), parquet.NewWriterProperties(), pqarrow.DefaultWriterProps())
+		if err != nil {
+			return
+		}
+		ids := map[int32]bool{}
+		var walk func(n schema.Node)
+		walk = func(n schema.Node) {
+			ids[n.FieldID()] = true
+			if g, ok := n.(*schema.GroupNode); ok {
+				for i := 0; i < g.NumFields(); i++ {
+					walk(g.Field(i))
+				}
+			}
+		}
+		walk(sc.Root().Field(0))
+		groupIDsOK = ids[1] && ids[2] && ids[3]
+	})
+	return groupIDsOK
 }
 
 // assignIDsIn descends into the types that carry fields of their own. A list's

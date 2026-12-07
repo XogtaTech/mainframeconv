@@ -75,6 +75,23 @@ func newNestWriter(w io.Writer, root *copybook.Node, dec *encoding.Decoder, code
 	if bhv.GenerateRecordBytes {
 		fields = append(fields, arrow.Field{Name: names.take("record_bytes"), Type: arrow.BinaryTypes.String})
 	}
+	// Constant columns and field IDs as NewWriter has them: the constants
+	// last, under the caller's own names, one value per written (parent) row;
+	// the IDs over the finished schema, so the children list, its element
+	// struct and each member of it get IDs of their own (Iceberg numbers
+	// every field, nested ones included, uniquely across the schema).
+	added, err := resolveAdded(bhv.AddColumns)
+	if err != nil {
+		return nil, err
+	}
+	for _, a := range added {
+		fields = append(fields, a.field)
+	}
+	if bhv.IcebergFieldIDs {
+		if fields, err = stampFieldIDs(fields); err != nil {
+			return nil, err
+		}
+	}
 	if err := checkDecimals(fields); err != nil {
 		return nil, err
 	}
@@ -116,6 +133,7 @@ func newNestWriter(w io.Writer, root *copybook.Node, dec *encoding.Decoder, code
 		nest:        true,
 		nestJSON:    nestJSON,
 		childrenCol: childrenCol,
+		added:       added,
 		canonOpt:    buildCanonOpt(bhv),
 	}, nil
 }
@@ -211,6 +229,9 @@ func (w *Writer) flushPending() error {
 	if w.bhv.GenerateRecordBytes {
 		w.rb.Field(next).(*array.StringBuilder).Append(hex.EncodeToString(rec))
 		next++
+	}
+	if _, err := appendAdded(w.rb, w.added, next); err != nil {
+		return err
 	}
 
 	w.recordCount++

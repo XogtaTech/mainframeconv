@@ -217,7 +217,9 @@ func NewWriter(w io.Writer, root *copybook.Node, dec *encoding.Decoder, codec co
 	// Last, so every column the file will actually contain is numbered —
 	// source, generated and constant alike — in the order they are written.
 	if bhv.IcebergFieldIDs {
-		fields = AssignFieldIDs(fields)
+		if fields, err = stampFieldIDs(fields); err != nil {
+			return nil, err
+		}
 	}
 	if err := checkDecimals(fields); err != nil {
 		return nil, err

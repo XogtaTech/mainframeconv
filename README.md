@@ -225,8 +225,8 @@ output only (another `output_format` with any of them set is refused):
 | `Transform func(arrow.Record) (arrow.Record, error)` | rewrites each batch before it is written — validation or tokenization in flight, with no cleartext temp file |
 | `Rename map[string]string` | writes a column under another name (keyed by the sanitised name); applies to every output format |
 | `Drop []string` | leaves columns out entirely (sanitised names); applies to every output format |
-| `AddColumns []config.AddedColumn` | constant columns (`string`, `long`, `date`, `timestamp`) appended after the data and generated columns |
-| `IcebergFieldIDs bool` | stamps Iceberg field IDs into the Parquet schema, numbered 1.. in written order |
+| `AddColumns []config.AddedColumn` | constant columns (`string`, `long`, `date`, `timestamp`) appended after the data and generated columns; under `nest_children`, one value per written (parent) row |
+| `IcebergFieldIDs bool` | stamps Iceberg field IDs into the Parquet schema, numbered 1.. in written order, nested fields included (struct members, a list and its element, the `nest_children` children list). arrow-go before v18.6.0 drops the IDs of struct and list nodes, so with an older arrow-go linked a schema with nested columns is refused rather than written with an incomplete set |
 
 And these behaviours, off by default, are options (`-O key=value` or the
 same-named `Config` fields):

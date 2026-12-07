@@ -363,6 +363,18 @@ func TestFlatPlanMatchesRecordWriter(t *testing.T) {
 				t.Fatal("not eligible")
 			}
 			dec, _ := encoding.NewDecoderWithPolicy("cp037", tc.pol)
+			if tc.bhv.IcebergFieldIDs && !groupFieldIDsReachParquet() {
+				// This copybook has an OCCURS (a list), whose IDs the linked
+				// arrow-go would drop: both writers refuse rather than write
+				// an incomplete set. The comparison runs under a newer one.
+				if _, err := NewWriter(io.Discard, root, dec, compress.Codecs.Snappy, 0, tc.bhv); err == nil {
+					t.Fatal("record writer numbered a nested schema it cannot write IDs for")
+				}
+				if _, err := NewFlatWriter(io.Discard, root, dec, compress.Codecs.Snappy, 0, tc.bhv); err == nil {
+					t.Fatal("column writer numbered a nested schema it cannot write IDs for")
+				}
+				return
+			}
 			raw, _ := encoding.NewDecoderWithPolicy("cp037", encoding.TrimNone)
 			plan, ok := NewFlatPlan(root, dec, raw, tc.pol, tc.bhv, recLen)
 			if !ok {

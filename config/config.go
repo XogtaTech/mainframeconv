@@ -56,6 +56,8 @@ type Config struct {
 	// IcebergFieldIDs stamps Iceberg field IDs into the written Parquet, so a
 	// reader does not have to fall back to matching columns by name. Only
 	// correct when the destination table was created from this file's schema.
+	// Nested fields are numbered too; a nested schema is refused when the
+	// linked arrow-go (before v18.6.0) would drop the IDs of its group nodes.
 	IcebergFieldIDs bool
 
 	// --- copybook input ---

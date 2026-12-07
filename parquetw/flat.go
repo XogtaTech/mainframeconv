@@ -678,7 +678,10 @@ func NewFlatWriter(w io.Writer, root *copybook.Node, dec *encoding.Decoder, code
 	batch int, bhv Behaviour) (*FlatWriter, error) {
 	fields := BuildSchema(root, bhv.StrictDecimal, bhv.DisplayString).Fields()
 	if bhv.IcebergFieldIDs {
-		fields = AssignFieldIDs(fields)
+		var err error
+		if fields, err = stampFieldIDs(fields); err != nil {
+			return nil, err
+		}
 	}
 	if err := checkDecimals(fields); err != nil {
 		return nil, err
