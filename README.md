@@ -32,7 +32,7 @@ behaviour deliberately.
 
 ## Dependencies
 
-A standalone Go package. Each direct dependency does one job:
+A standalone Go package. Each direct dependency in `go.mod` does one job:
 
 | Dependency | Purpose | Licence |
 | --- | --- | --- |
@@ -43,8 +43,11 @@ A standalone Go package. Each direct dependency does one job:
 | `github.com/Azure/azure-sdk-for-go/sdk/*` | Azure Blob and ADLS Gen2 | MIT |
 | `github.com/colinmarc/hdfs/v2` | HDFS native protocol | MIT |
 | `github.com/jcmturner/gokrb5/v8` | Kerberos authentication for HDFS | Apache-2.0 |
+| `github.com/golang/snappy` | Avro snappy codec | BSD-3-Clause |
+| `github.com/klauspost/compress` | Avro zstandard codec (`zstd`) | BSD-3-Clause, with some files under Apache-2.0 and MIT |
 
-Nothing else. No JVM, no Spark, no cgo; `go build` produces a single static
+Nothing else directly; `go list -m all` shows the transitive set (about 150
+modules, mostly the cloud SDKs). No JVM, no Spark, no cgo; `go build` produces a single static
 binary. CSV, JSON and JSONL are written with the standard library alone.
 
 The backend set matches [cloudcopy](../cloudcopy), which already moves this

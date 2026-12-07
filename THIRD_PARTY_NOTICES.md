@@ -9,7 +9,7 @@ Everything below is a dependency, not a derivation.
 
 | Module | Version | Licence | Used for |
 |---|---|---|---|
-| `github.com/xogtatech/gomainframe` | v1.0.4 | Apache-2.0 | copybook parsing, EBCDIC decode, record framing |
+| `github.com/xogtatech/gomainframe` | v1.1.0 | Apache-2.0 | copybook parsing, EBCDIC decode, record framing |
 | `github.com/apache/arrow-go/v18` | v18.0.0 | Apache-2.0 | Parquet writer |
 | `github.com/linkedin/goavro/v2` | v2.15.0 | Apache-2.0 | Avro object-container writer |
 | `github.com/aws/aws-sdk-go-v2` | v1.43.5 | Apache-2.0 | S3 sink |
@@ -21,8 +21,8 @@ Everything below is a dependency, not a derivation.
 | `github.com/Azure/azure-sdk-for-go/sdk/storage/azblob` | v1.8.0 | MIT | ADLS sink |
 | `github.com/colinmarc/hdfs/v2` | v2.4.0 | MIT | HDFS source and sink |
 | `github.com/jcmturner/gokrb5/v8` | v8.4.4 | Apache-2.0 | Kerberos for HDFS |
-| `github.com/golang/snappy` | v0.0.4 | BSD-3-Clause | Parquet and Avro compression |
-| `github.com/klauspost/compress` | v1.17.11 | BSD-3-Clause | Parquet and Avro compression |
+| `github.com/golang/snappy` | v0.0.4 | BSD-3-Clause | Avro snappy codec (arrow-go also uses it for Parquet) |
+| `github.com/klauspost/compress` | v1.20.2 | BSD-3-Clause; some files Apache-2.0 or MIT | Avro zstd codec (arrow-go also uses it for Parquet) |
 
 Every one is a permissive licence — Apache-2.0, MIT or BSD-3-Clause. Nothing
 in the direct set is copyleft, so a binary built from this tree can be

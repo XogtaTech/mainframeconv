@@ -125,7 +125,7 @@ func main() {
 	targetPartMB := flag.Int("target-part-mb", 0, "when >0, -out is a directory of size-bounded part-*.parquet files")
 
 	// Friendly flags (seed the option map; -O overrides).
-	codepage := flag.String("codepage", "cp037", "EBCDIC code page: cp037 | cp500 | cp1047 | cp1140")
+	codepage := flag.String("codepage", "cp037", "EBCDIC code page: cp037 | cp1047 | cp273 | cp277 | cp278 | cp280 | cp284 | cp285 | cp297 | cp500 | cp871 | cp1140-cp1149 (ibmNNN or NNN also accepted)")
 	format := flag.String("format", "fixed", "record format: fixed | rdw | bdw")
 	reclen := flag.Int("reclen", 0, "fixed record length override (0 = derive)")
 	compression := flag.String("compression", "snappy", "compression: snappy | zstd | gzip | none")
