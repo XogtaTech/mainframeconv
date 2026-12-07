@@ -1,4 +1,4 @@
-package storage
+package s3
 
 import (
 	"bytes"
@@ -11,6 +11,8 @@ import (
 	"strings"
 	"sync"
 	"testing"
+
+	"github.com/xogtatech/mainframeconv/storage"
 )
 
 // A stub S3 endpoint, so the client wiring is exercised for real: request
@@ -81,12 +83,12 @@ func (s *stubS3) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 func TestS3RoundTrip(t *testing.T) {
 	stub, endpoint := newStubS3(t)
-	cfg := Config{S3Endpoint: endpoint, S3PathStyle: true, S3Region: "us-east-1"}
+	cfg := storage.Config{S3Endpoint: endpoint, S3PathStyle: true, S3Region: "us-east-1"}
 	ctx := context.Background()
 	const ref = "s3://bucket/prefix/extract.parquet"
 	payload := []byte("PAR1 pretend this is a converted extract PAR1")
 
-	w, err := Create(ctx, ref, cfg)
+	w, err := storage.Create(ctx, ref, cfg)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -109,7 +111,7 @@ func TestS3RoundTrip(t *testing.T) {
 		t.Errorf("stored %q, want %q", stored, payload)
 	}
 
-	size, err := Size(ctx, ref, cfg)
+	size, err := storage.Size(ctx, ref, cfg)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -117,7 +119,7 @@ func TestS3RoundTrip(t *testing.T) {
 		t.Errorf("Size = %d, want %d", size, len(payload))
 	}
 
-	r, err := Open(ctx, ref, cfg)
+	r, err := storage.Open(ctx, ref, cfg)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -135,12 +137,12 @@ func TestS3RoundTrip(t *testing.T) {
 // bytes and nothing else.
 func TestS3RangedReads(t *testing.T) {
 	stub, endpoint := newStubS3(t)
-	cfg := Config{S3Endpoint: endpoint, S3PathStyle: true, S3Region: "us-east-1"}
+	cfg := storage.Config{S3Endpoint: endpoint, S3PathStyle: true, S3Region: "us-east-1"}
 	ctx := context.Background()
 	const ref = "s3://bucket/data.dat"
 	stub.objects["bucket/data.dat"] = []byte("0123456789ABCDEF")
 
-	ra, err := OpenReaderAt(ctx, ref, cfg)
+	ra, err := storage.OpenReaderAt(ctx, ref, cfg)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -185,7 +187,7 @@ func TestGCSUsesInteropDefaults(t *testing.T) {
 	}
 	t.Setenv("GCS_ACCESS_KEY_ID", "hmac-id")
 	t.Setenv("GCS_SECRET_ACCESS_KEY", "hmac-secret")
-	c, err := s3Client(context.Background(), r, Config{})
+	c, err := s3Client(context.Background(), r, storage.Config{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -194,5 +196,27 @@ func TestGCSUsesInteropDefaults(t *testing.T) {
 	}
 	if !c.Options().UsePathStyle {
 		t.Error("GCS interop needs path-style addressing")
+	}
+}
+
+func TestParseS3(t *testing.T) {
+	r, err := parseS3("s3://my-bucket/some/deep/key.dat")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r.bucket != "my-bucket" || r.key != "some/deep/key.dat" || r.gcs {
+		t.Errorf("got %+v", r)
+	}
+	g, err := parseS3("gs://gbucket/k")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !g.gcs || g.bucket != "gbucket" {
+		t.Errorf("gs:// should parse as a GCS reference, got %+v", g)
+	}
+	for _, bad := range []string{"s3://bucket", "s3://", "s3:///key", "s3://bucket/"} {
+		if _, err := parseS3(bad); err == nil {
+			t.Errorf("parseS3(%q) should have failed", bad)
+		}
 	}
 }

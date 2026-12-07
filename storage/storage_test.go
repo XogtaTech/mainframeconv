@@ -72,73 +72,6 @@ func TestLocalPath(t *testing.T) {
 	}
 }
 
-func TestParseS3(t *testing.T) {
-	r, err := parseS3("s3://my-bucket/some/deep/key.dat")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if r.bucket != "my-bucket" || r.key != "some/deep/key.dat" || r.gcs {
-		t.Errorf("got %+v", r)
-	}
-	g, err := parseS3("gs://gbucket/k")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !g.gcs || g.bucket != "gbucket" {
-		t.Errorf("gs:// should parse as a GCS reference, got %+v", g)
-	}
-	for _, bad := range []string{"s3://bucket", "s3://", "s3:///key", "s3://bucket/"} {
-		if _, err := parseS3(bad); err == nil {
-			t.Errorf("parseS3(%q) should have failed", bad)
-		}
-	}
-}
-
-func TestParseAzure(t *testing.T) {
-	// Hadoop-style carries the account in the host.
-	a, err := parseAzure("abfss://extracts@bnsdata.dfs.core.windows.net/mainframe/cust.dat", Config{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if a.account != "bnsdata" || a.container != "extracts" || a.blob != "mainframe/cust.dat" {
-		t.Errorf("got %+v", a)
-	}
-	// Short form takes the account from configuration.
-	b, err := parseAzure("az://extracts/cust.dat", Config{AzureAccount: "bnsdata"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if b.account != "bnsdata" || b.container != "extracts" || b.blob != "cust.dat" {
-		t.Errorf("got %+v", b)
-	}
-	// Short form without an account must say so rather than guess.
-	t.Setenv("AZURE_STORAGE_ACCOUNT", "")
-	if _, err := parseAzure("az://extracts/cust.dat", Config{}); err == nil {
-		t.Error("az:// with no account should be rejected")
-	}
-}
-
-func TestParseHDFS(t *testing.T) {
-	h, err := parseHDFS("hdfs://nn1.bank:8020/data/extract.dat", Config{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(h.addrs) != 1 || h.addrs[0] != "nn1.bank:8020" || h.path != "/data/extract.dat" {
-		t.Errorf("got %+v", h)
-	}
-	// hdfs:///path takes its namenodes from configuration.
-	h2, err := parseHDFS("hdfs:///data/extract.dat", Config{HDFSNamenodes: []string{"nn1:8020", "nn2:8020"}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(h2.addrs) != 2 || h2.path != "/data/extract.dat" {
-		t.Errorf("got %+v", h2)
-	}
-	if _, err := parseHDFS("hdfs:///data/x.dat", Config{}); err == nil {
-		t.Error("hdfs:/// with no configured namenode should be rejected")
-	}
-}
-
 func TestLocalRoundTrip(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "out.bin")
@@ -236,7 +169,7 @@ func TestUnsupportedSchemeNamesTheKnownOnes(t *testing.T) {
 	}
 }
 
-// rangeAt is the shared bridge from ranged HTTP reads to ReadAt semantics: fill
+// RangeAt is the shared bridge from ranged HTTP reads to ReadAt semantics: fill
 // the buffer, or report io.EOF at the end of the object.
 func TestRangeAtReportsEOF(t *testing.T) {
 	const size = 10
@@ -245,14 +178,35 @@ func TestRangeAtReportsEOF(t *testing.T) {
 		return io.NopCloser(bytes.NewReader(src[off : off+n])), nil
 	}
 	buf := make([]byte, 4)
-	n, err := rangeAt(buf, 8, size, read) // only 2 bytes left
+	n, err := RangeAt(buf, 8, size, read) // only 2 bytes left
 	if n != 2 {
 		t.Errorf("n = %d, want 2", n)
 	}
 	if err != io.EOF {
 		t.Errorf("err = %v, want io.EOF", err)
 	}
-	if _, err := rangeAt(buf, size, size, read); err != io.EOF {
+	if _, err := RangeAt(buf, size, size, read); err != io.EOF {
 		t.Errorf("reading at EOF: err = %v, want io.EOF", err)
+	}
+}
+
+// This package alone links no remote backend: a known scheme is refused with
+// the subpackage that would serve it, not attempted and not called unknown.
+func TestUnlinkedBackendNamesItsPackage(t *testing.T) {
+	if got := Registered(); len(got) != 0 {
+		t.Fatalf("storage alone registered %v", got)
+	}
+	for ref, pkg := range map[string]string{
+		"s3://b/k": "storage/s3", "gs://b/k": "storage/s3",
+		"abfss://c@a.dfs.core.windows.net/p": "storage/azure", "az://c/b": "storage/azure",
+		"hdfs://nn/p": "storage/hdfs",
+	} {
+		_, err := Open(context.Background(), ref, Config{})
+		if err == nil || !bytes.Contains([]byte(err.Error()), []byte(pkg)) {
+			t.Errorf("%s: err = %v, want it to name %s", ref, err, pkg)
+		}
+		if _, err := Create(context.Background(), ref, Config{}); err == nil {
+			t.Errorf("%s: Create succeeded with no backend", ref)
+		}
 	}
 }

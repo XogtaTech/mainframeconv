@@ -1,4 +1,6 @@
-package storage
+// Package hdfs adds hdfs:// (native protocol, Kerberos or simple auth) to
+// package storage. Import it for its side effect.
+package hdfs
 
 import (
 	"context"
@@ -8,12 +10,18 @@ import (
 	"os/user"
 	"strings"
 
-	"github.com/colinmarc/hdfs/v2"
+	gohdfs "github.com/colinmarc/hdfs/v2"
 	krb "github.com/jcmturner/gokrb5/v8/client"
 	krbconfig "github.com/jcmturner/gokrb5/v8/config"
 	"github.com/jcmturner/gokrb5/v8/credentials"
 	"github.com/jcmturner/gokrb5/v8/keytab"
+
+	"github.com/xogtatech/mainframeconv/storage"
 )
+
+func init() {
+	storage.Register(storage.Backend{Open: openHDFS, OpenAt: openHDFSAt, Create: createHDFS, Size: sizeHDFS}, "hdfs")
+}
 
 // HDFS speaks its native protocol here rather than WebHDFS: the same wire
 // protocol the Hadoop client uses, so namenode failover, block locations and
@@ -41,7 +49,7 @@ type hdfsRef struct {
 	path  string
 }
 
-func parseHDFS(ref string, cfg Config) (hdfsRef, error) {
+func parseHDFS(ref string, cfg storage.Config) (hdfsRef, error) {
 	rest := ref[len("hdfs://"):]
 	var h hdfsRef
 	slash := strings.Index(rest, "/")
@@ -64,7 +72,7 @@ func parseHDFS(ref string, cfg Config) (hdfsRef, error) {
 
 // kerberosClient builds a Kerberos client, or returns nil when the cluster is
 // to be addressed with simple authentication.
-func kerberosClient(cfg Config) (*krb.Client, error) {
+func kerberosClient(cfg storage.Config) (*krb.Client, error) {
 	confPath := cfg.KerberosConf
 	if confPath == "" {
 		confPath = os.Getenv("KRB5_CONFIG")
@@ -121,12 +129,12 @@ func kerberosClient(cfg Config) (*krb.Client, error) {
 	return cl, nil
 }
 
-func hdfsClient(ref string, cfg Config) (*hdfs.Client, hdfsRef, error) {
+func hdfsClient(ref string, cfg storage.Config) (*gohdfs.Client, hdfsRef, error) {
 	h, err := parseHDFS(ref, cfg)
 	if err != nil {
 		return nil, h, err
 	}
-	opts := hdfs.ClientOptions{Addresses: h.addrs}
+	opts := gohdfs.ClientOptions{Addresses: h.addrs}
 
 	kc, err := kerberosClient(cfg)
 	if err != nil {
@@ -150,7 +158,7 @@ func hdfsClient(ref string, cfg Config) (*hdfs.Client, hdfsRef, error) {
 		}
 	}
 
-	c, err := hdfs.NewClient(opts)
+	c, err := gohdfs.NewClient(opts)
 	if err != nil {
 		return nil, h, fmt.Errorf("storage: connecting to %s: %w", strings.Join(h.addrs, ","), err)
 	}
@@ -160,8 +168,8 @@ func hdfsClient(ref string, cfg Config) (*hdfs.Client, hdfsRef, error) {
 // hdfsFile ties the open file to its client, so closing the file also releases
 // the namenode connection rather than leaking it for the life of the process.
 type hdfsFile struct {
-	*hdfs.FileReader
-	c    *hdfs.Client
+	*gohdfs.FileReader
+	c    *gohdfs.Client
 	size int64
 }
 
@@ -175,7 +183,7 @@ func (f *hdfsFile) Close() error {
 	return err
 }
 
-func openHDFSFile(ref string, cfg Config) (*hdfsFile, error) {
+func openHDFSFile(ref string, cfg storage.Config) (*hdfsFile, error) {
 	c, h, err := hdfsClient(ref, cfg)
 	if err != nil {
 		return nil, err
@@ -193,15 +201,15 @@ func openHDFSFile(ref string, cfg Config) (*hdfsFile, error) {
 	return &hdfsFile{FileReader: r, c: c, size: fi.Size()}, nil
 }
 
-func openHDFS(_ context.Context, ref string, cfg Config) (io.ReadCloser, error) {
+func openHDFS(_ context.Context, ref string, cfg storage.Config) (io.ReadCloser, error) {
 	return openHDFSFile(ref, cfg)
 }
 
-func openHDFSAt(_ context.Context, ref string, cfg Config) (ReaderAtCloser, error) {
+func openHDFSAt(_ context.Context, ref string, cfg storage.Config) (storage.ReaderAtCloser, error) {
 	return openHDFSFile(ref, cfg)
 }
 
-func sizeHDFS(_ context.Context, ref string, cfg Config) (int64, error) {
+func sizeHDFS(_ context.Context, ref string, cfg storage.Config) (int64, error) {
 	c, h, err := hdfsClient(ref, cfg)
 	if err != nil {
 		return 0, err
@@ -218,8 +226,8 @@ func sizeHDFS(_ context.Context, ref string, cfg Config) (int64, error) {
 // first: an HDFS write is not durable until the file is closed and the lease
 // released, so a swallowed Close error is a silently truncated file.
 type hdfsWriter struct {
-	w *hdfs.FileWriter
-	c *hdfs.Client
+	w *gohdfs.FileWriter
+	c *gohdfs.Client
 }
 
 func (h *hdfsWriter) Write(p []byte) (int, error) { return h.w.Write(p) }
@@ -232,7 +240,7 @@ func (h *hdfsWriter) Close() error {
 	return err
 }
 
-func createHDFS(_ context.Context, ref string, cfg Config) (io.WriteCloser, error) {
+func createHDFS(_ context.Context, ref string, cfg storage.Config) (io.WriteCloser, error) {
 	c, h, err := hdfsClient(ref, cfg)
 	if err != nil {
 		return nil, err

@@ -32,6 +32,9 @@ import (
 	"github.com/xogtatech/mainframeconv/config"
 	"github.com/xogtatech/mainframeconv/convert"
 	"github.com/xogtatech/mainframeconv/storage"
+	// Every remote backend: the command accepts s3://, gs://, abfss://, az://
+	// and hdfs:// for -copybook, -data and -out.
+	_ "github.com/xogtatech/mainframeconv/storage/all"
 )
 
 type optionFlags map[string]string

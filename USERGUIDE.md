@@ -537,6 +537,14 @@ Output is streamed as it is produced, so converting a 200 GB extract never needs
 ranged reads, so each shard fetches only its own span rather than pulling the
 whole file per worker.
 
+A Go program that embeds the converter (`convert.RunFiles*`) links only the
+local filesystem by default, so it does not carry the cloud SDKs it does not
+use. It adds remote references by importing the backends for their side
+effect: `github.com/xogtatech/mainframeconv/storage/all` for every scheme
+above, or `storage/s3`, `storage/azure`, `storage/hdfs` one at a time. Without
+the import, a remote reference is refused with an error naming the package.
+The `mainframeconv` command imports them all.
+
 ### Credentials
 
 **No flag or option carries a secret.** Options say *where* a thing is —

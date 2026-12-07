@@ -14,6 +14,20 @@
 //	hdfs://namenode:8020/path                         HDFS, Kerberos or simple auth
 //	/local/path, file:///local/path, -                filesystem and stdio
 //
+// # Backends are linked by import
+//
+// This package holds the local filesystem, stdio and the dispatch. Each remote
+// backend lives in a subpackage that registers its schemes when imported, so a
+// program that only reads local files does not link the cloud SDKs:
+//
+//	import _ "github.com/xogtatech/mainframeconv/storage/all"   // every backend
+//	import _ "github.com/xogtatech/mainframeconv/storage/s3"    // s3://, gs://
+//	import _ "github.com/xogtatech/mainframeconv/storage/azure" // abfss://, abfs://, az://, azblob://
+//	import _ "github.com/xogtatech/mainframeconv/storage/hdfs"  // hdfs://
+//
+// The mainframeconv command imports storage/all. A URL whose backend is not
+// linked is refused with an error naming the package to import.
+//
 // The backend set and the URL forms follow cloudcopy, which already moves this
 // platform's data: the same providers, the same auth strategies, and GCS
 // reached through its S3 interop API rather than a second SDK. A file that
@@ -32,12 +46,15 @@ package storage
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net/url"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
+	"sync"
 )
 
 // Config carries the non-secret settings a backend needs. It is populated from
@@ -103,12 +120,75 @@ func IsRemote(ref string) bool {
 	}
 }
 
-// Supported lists the schemes this build understands, for error messages.
+// Supported lists every scheme a backend of this module serves, linked or not,
+// for error messages. Registered says which of them this build has linked.
 var Supported = []string{"s3", "gs", "abfss", "abfs", "az", "azblob", "hdfs", "file"}
 
+// backendPackage names the subpackage that serves each remote scheme.
+var backendPackage = map[string]string{
+	"s3": "storage/s3", "gs": "storage/s3",
+	"abfss": "storage/azure", "abfs": "storage/azure", "az": "storage/azure", "azblob": "storage/azure",
+	"hdfs": "storage/hdfs",
+}
+
+// Backend is a remote store: sequential and random-access input, streaming
+// output, and size. A backend subpackage registers one from its init.
+type Backend struct {
+	Open   func(ctx context.Context, ref string, cfg Config) (io.ReadCloser, error)
+	OpenAt func(ctx context.Context, ref string, cfg Config) (ReaderAtCloser, error)
+	Create func(ctx context.Context, ref string, cfg Config) (io.WriteCloser, error)
+	Size   func(ctx context.Context, ref string, cfg Config) (int64, error)
+}
+
+var (
+	backendsMu sync.RWMutex
+	backends   = map[string]Backend{}
+)
+
+// Register makes b serve the given schemes. It is called from a backend
+// subpackage's init; registering a scheme twice is a programming error.
+func Register(b Backend, schemes ...string) {
+	backendsMu.Lock()
+	defer backendsMu.Unlock()
+	for _, s := range schemes {
+		s = strings.ToLower(s)
+		if _, dup := backends[s]; dup {
+			panic("storage: scheme " + s + " registered twice")
+		}
+		backends[s] = b
+	}
+}
+
+// Registered lists the remote schemes linked into this build, sorted.
+func Registered() []string {
+	backendsMu.RLock()
+	defer backendsMu.RUnlock()
+	out := make([]string, 0, len(backends))
+	for s := range backends {
+		out = append(out, s)
+	}
+	sort.Strings(out)
+	return out
+}
+
+func backendFor(ref string) (Backend, error) {
+	backendsMu.RLock()
+	b, ok := backends[Scheme(ref)]
+	backendsMu.RUnlock()
+	if ok {
+		return b, nil
+	}
+	return Backend{}, unsupported(ref)
+}
+
 func unsupported(ref string) error {
+	s := Scheme(ref)
+	if pkg, known := backendPackage[s]; known {
+		return fmt.Errorf("storage: %q uses scheme %q, whose backend is not linked into this program "+
+			"(a Go program imports github.com/xogtatech/mainframeconv/%s, or storage/all, to add it)", ref, s, pkg)
+	}
 	return fmt.Errorf("storage: %q uses scheme %q, which this build does not support (known: %s)",
-		ref, Scheme(ref), strings.Join(Supported, ", "))
+		ref, s, strings.Join(Supported, ", "))
 }
 
 // Open returns sequential input. "-" is stdin.
@@ -119,14 +199,12 @@ func Open(ctx context.Context, ref string, cfg Config) (io.ReadCloser, error) {
 	switch Scheme(ref) {
 	case "", "file":
 		return os.Open(localPath(ref))
-	case "s3", "gs":
-		return openS3(ctx, ref, cfg)
-	case "abfss", "abfs", "az", "azblob":
-		return openAzure(ctx, ref, cfg)
-	case "hdfs":
-		return openHDFS(ctx, ref, cfg)
 	default:
-		return nil, unsupported(ref)
+		b, err := backendFor(ref)
+		if err != nil {
+			return nil, err
+		}
+		return b.Open(ctx, ref, cfg)
 	}
 }
 
@@ -139,14 +217,12 @@ func OpenReaderAt(ctx context.Context, ref string, cfg Config) (ReaderAtCloser, 
 	switch Scheme(ref) {
 	case "", "file":
 		return openLocalAt(localPath(ref))
-	case "s3", "gs":
-		return openS3At(ctx, ref, cfg)
-	case "abfss", "abfs", "az", "azblob":
-		return openAzureAt(ctx, ref, cfg)
-	case "hdfs":
-		return openHDFSAt(ctx, ref, cfg)
 	default:
-		return nil, unsupported(ref)
+		b, err := backendFor(ref)
+		if err != nil {
+			return nil, err
+		}
+		return b.OpenAt(ctx, ref, cfg)
 	}
 }
 
@@ -164,14 +240,12 @@ func Create(ctx context.Context, ref string, cfg Config) (io.WriteCloser, error)
 	switch Scheme(ref) {
 	case "", "file":
 		return createLocal(localPath(ref))
-	case "s3", "gs":
-		return createS3(ctx, ref, cfg)
-	case "abfss", "abfs", "az", "azblob":
-		return createAzure(ctx, ref, cfg)
-	case "hdfs":
-		return createHDFS(ctx, ref, cfg)
 	default:
-		return nil, unsupported(ref)
+		b, err := backendFor(ref)
+		if err != nil {
+			return nil, err
+		}
+		return b.Create(ctx, ref, cfg)
 	}
 }
 
@@ -185,14 +259,12 @@ func Size(ctx context.Context, ref string, cfg Config) (int64, error) {
 			return 0, err
 		}
 		return fi.Size(), nil
-	case "s3", "gs":
-		return sizeS3(ctx, ref, cfg)
-	case "abfss", "abfs", "az", "azblob":
-		return sizeAzure(ctx, ref, cfg)
-	case "hdfs":
-		return sizeHDFS(ctx, ref, cfg)
 	default:
-		return 0, unsupported(ref)
+		b, err := backendFor(ref)
+		if err != nil {
+			return 0, err
+		}
+		return b.Size(ctx, ref, cfg)
 	}
 }
 
@@ -274,10 +346,10 @@ type nopWriteCloser struct{ io.Writer }
 
 func (nopWriteCloser) Close() error { return nil }
 
-// rangeAt turns a ranged-read function into ReadAt semantics, which every
+// RangeAt turns a ranged-read function into ReadAt semantics, which every
 // remote backend shares: ReadAt must fill p or report io.EOF, while an HTTP
 // range read is free to return short.
-func rangeAt(p []byte, off, size int64, read func(off, n int64) (io.ReadCloser, error)) (int, error) {
+func RangeAt(p []byte, off, size int64, read func(off, n int64) (io.ReadCloser, error)) (int, error) {
 	if off >= size {
 		return 0, io.EOF
 	}
@@ -298,4 +370,54 @@ func rangeAt(p []byte, off, size int64, read func(off, n int64) (io.ReadCloser, 
 		err = io.EOF
 	}
 	return got, err
+}
+
+// PipeUploader turns an SDK "upload everything this reader produces" call into
+// the io.WriteCloser the conversion loop expects. The upload runs in its own
+// goroutine and consumes the pipe as rows are written, so memory stays at the
+// multipart buffer rather than the size of the extract.
+//
+// Close is the commit point. It closes the write half, waits for the upload to
+// finish, and returns its error — an ignored Close error means reporting
+// success on an object that may not exist.
+type PipeUploader struct {
+	pw   *io.PipeWriter
+	done chan error
+	once bool
+	err  error
+}
+
+func NewPipeUploader(upload func(io.Reader) error) *PipeUploader {
+	pr, pw := io.Pipe()
+	done := make(chan error, 1)
+	go func() {
+		err := upload(pr)
+		// Unblock any writer still going if the upload died early, so a failed
+		// conversion surfaces the upload error instead of deadlocking.
+		if err != nil {
+			_ = pr.CloseWithError(err)
+		} else {
+			_ = pr.Close()
+		}
+		done <- err
+	}()
+	return &PipeUploader{pw: pw, done: done}
+}
+
+func (u *PipeUploader) Write(p []byte) (int, error) { return u.pw.Write(p) }
+
+func (u *PipeUploader) Close() error {
+	if u.once {
+		return u.err
+	}
+	u.once = true
+	closeErr := u.pw.Close()
+	uploadErr := <-u.done
+	switch {
+	case uploadErr != nil:
+		u.err = uploadErr
+	case closeErr != nil && !errors.Is(closeErr, io.ErrClosedPipe):
+		u.err = closeErr
+	}
+	return u.err
 }

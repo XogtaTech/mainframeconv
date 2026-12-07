@@ -1,4 +1,6 @@
-package storage
+// Package azure adds abfss://, abfs://, az:// and azblob:// (Azure Blob and
+// ADLS Gen2) to package storage. Import it for its side effect.
+package azure
 
 import (
 	"context"
@@ -9,7 +11,14 @@ import (
 
 	"github.com/Azure/azure-sdk-for-go/sdk/azidentity"
 	"github.com/Azure/azure-sdk-for-go/sdk/storage/azblob"
+
+	"github.com/xogtatech/mainframeconv/storage"
 )
+
+func init() {
+	storage.Register(storage.Backend{Open: openAzure, OpenAt: openAzureAt, Create: createAzure, Size: sizeAzure},
+		"abfss", "abfs", "az", "azblob")
+}
 
 // ADLS Gen2 is Blob storage with a hierarchical namespace, and the Blob API
 // reads and writes the same bytes the abfss:// driver does. Both URL dialects
@@ -28,8 +37,8 @@ type azureRef struct {
 	blob      string
 }
 
-func parseAzure(ref string, cfg Config) (azureRef, error) {
-	scheme := Scheme(ref)
+func parseAzure(ref string, cfg storage.Config) (azureRef, error) {
+	scheme := storage.Scheme(ref)
 	rest := ref[len(scheme)+3:]
 
 	var a azureRef
@@ -89,7 +98,7 @@ func azureClient(a azureRef) (*azblob.Client, error) {
 	return azblob.NewClient(svc, cred, nil)
 }
 
-func openAzure(ctx context.Context, ref string, cfg Config) (io.ReadCloser, error) {
+func openAzure(ctx context.Context, ref string, cfg storage.Config) (io.ReadCloser, error) {
 	a, err := parseAzure(ref, cfg)
 	if err != nil {
 		return nil, err
@@ -105,7 +114,7 @@ func openAzure(ctx context.Context, ref string, cfg Config) (io.ReadCloser, erro
 	return resp.Body, nil
 }
 
-func sizeAzure(ctx context.Context, ref string, cfg Config) (int64, error) {
+func sizeAzure(ctx context.Context, ref string, cfg storage.Config) (int64, error) {
 	a, err := parseAzure(ref, cfg)
 	if err != nil {
 		return 0, err
@@ -135,7 +144,7 @@ func (z *azureReaderAt) Size() int64  { return z.size }
 func (z *azureReaderAt) Close() error { return nil }
 
 func (z *azureReaderAt) ReadAt(p []byte, off int64) (int, error) {
-	return rangeAt(p, off, z.size, func(off, n int64) (io.ReadCloser, error) {
+	return storage.RangeAt(p, off, z.size, func(off, n int64) (io.ReadCloser, error) {
 		resp, err := z.c.DownloadStream(z.ctx, z.a.container, z.a.blob, &azblob.DownloadStreamOptions{
 			Range: azblob.HTTPRange{Offset: off, Count: n},
 		})
@@ -146,7 +155,7 @@ func (z *azureReaderAt) ReadAt(p []byte, off int64) (int, error) {
 	})
 }
 
-func openAzureAt(ctx context.Context, ref string, cfg Config) (ReaderAtCloser, error) {
+func openAzureAt(ctx context.Context, ref string, cfg storage.Config) (storage.ReaderAtCloser, error) {
 	a, err := parseAzure(ref, cfg)
 	if err != nil {
 		return nil, err
@@ -162,7 +171,7 @@ func openAzureAt(ctx context.Context, ref string, cfg Config) (ReaderAtCloser, e
 	return &azureReaderAt{ctx: ctx, c: c, a: a, size: size}, nil
 }
 
-func createAzure(ctx context.Context, ref string, cfg Config) (io.WriteCloser, error) {
+func createAzure(ctx context.Context, ref string, cfg storage.Config) (io.WriteCloser, error) {
 	a, err := parseAzure(ref, cfg)
 	if err != nil {
 		return nil, err
@@ -171,7 +180,7 @@ func createAzure(ctx context.Context, ref string, cfg Config) (io.WriteCloser, e
 	if err != nil {
 		return nil, err
 	}
-	return newPipeUploader(func(body io.Reader) error {
+	return storage.NewPipeUploader(func(body io.Reader) error {
 		_, err := c.UploadStream(ctx, a.container, a.blob, body, nil)
 		if err != nil {
 			return fmt.Errorf("storage: writing %s: %w", ref, err)
