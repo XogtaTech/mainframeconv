@@ -1,7 +1,9 @@
 # mainframeconv — Parameter Reference
 
-mainframeconv exposes ~60 ingestion options (the de-facto standard surface for COBOL/EBCDIC tooling); this reference lists them and mainframeconv
-exposes ~7 today. This is the honest option-by-option picture.
+The ~60 ingestion option names that are the de-facto standard surface for
+COBOL/EBCDIC tooling, and what mainframeconv does with each. Every status here
+is read from `config/config.go` (`knownOptions`, `FromOptions`) and the code
+that consumes the field, not carried over from an earlier version of this page.
 
 Legend: **yes** supported · **partial** partially supported · **no** missing · **extra** mainframeconv-only
 
@@ -10,7 +12,7 @@ Legend: **yes** supported · **partial** partially supported · **no** missing �
 |---|---|---|
 | `copybook` (path) | `-copybook` | yes |
 | `copybook_contents` (inline) | library `convert.Run(copybookText,…)` | yes — (API) |
-| multiple copybooks | — | no |
+| multiple copybooks (`multi_copybook`) | recognized | no — recognized, not implemented |
 
 ## Record format / framing
 | Option | mainframeconv | Status |
@@ -38,21 +40,22 @@ Legend: **yes** supported · **partial** partially supported · **no** missing �
 | `encoding` ebcdic | default | yes |
 | `encoding` ascii + `ascii_charset` | `-O encoding=ascii -O ascii_charset=latin1` | yes |
 | `ebcdic_code_page` | `-codepage` / `-O ebcdic_code_page` | yes — cp037, cp273, cp277, cp278, cp280, cp284, cp285, cp297, cp500, cp871, cp1047, cp1140–cp1149 (US + German/Nordic/Italian/Spanish/UK/French/Icelandic/International + all euro variants); more via `Register` |
-| `ebcdic_code_page_class` (custom) | — | no |
-| `field_code_page:xxx` (per-field) | — | no |
-| `is_utf16_big_endian` (PIC N) | — | no |
+| `ebcdic_code_page_class` (custom) | recognized | no — recognized, not implemented; a Go program registers a page with gomainframe's `encoding.Register` |
+| `field_code_page:<page>` (per-field) | `-O field_code_page:cp273=FIELD-A,FIELD-B` | yes — the named fields decode in that page (the bare key `field_code_page` is recognized, not implemented) |
+| `is_utf16_big_endian` (PIC N) | recognized | no — recognized, not implemented; PIC N / PIC G decode through a DBCS host page |
 
 ## Numeric / type handling
 | Option | mainframeconv | Status |
 |---|---|---|
 | `floating_point_format` IEEE754 | default | yes |
 | `floating_point_format` IBM (HFP) | `-O floating_point_format=ibm` | yes |
-| `strict_sign_overpunch` | recognized | partial — recognized, not implemented |
+| `strict_sign_overpunch` | `-O strict_sign_overpunch=true` | partial — the text formats (csv, json, jsonl) and `-emit json` reject an overpunch sign on an unsigned DISPLAY field and a non-F zone on a digit; the Parquet and Avro writers do not read the option and decode such a field leniently |
 | `improved_null_detection` | `-O improved_null_detection=true` | yes — (low-values / all-spaces → null) |
 | `strict_integral_precision` (always decimal(n)) | `-O strict_integral_precision=true` | yes |
-| `display_pic_always_string` | recognized | partial — recognized, not implemented |
+| `display_pic_always_string` | `-O display_pic_always_string=true` | yes — DISPLAY numerics as digit strings, leading zeros kept |
 | COMP-9 (little-endian binary) | copybook usage | yes |
 | COMP-3U (unsigned packed) | copybook usage | yes |
+| `P` scaling positions | copybook PICTURE | yes — trailing `P` (`9(2)PPP`) widens the integer: an integer or `decimal(n+p,0)`; leading `P` (`PPP9(2)`, `SVPPP9(2)`) adds to the scale: `decimal(5,5)` holds 0.00042. Precision is never below the scale |
 
 ## OCCURS
 | Option | mainframeconv | Status |
@@ -63,33 +66,61 @@ Legend: **yes** supported · **partial** partially supported · **no** missing �
 ## Multisegment / hierarchical
 | Option | mainframeconv | Status |
 |---|---|---|
-| `segment_field` | — | no |
-| `segment_id_level0/1/…` | — | no |
-| `segment_id_prefix` | — | no |
-| `redefine-segment-id-map:N` | — | no |
-| `segment-children:N` (hierarchical rebuild) | — | no |
-| `generate_record_id` | — | no |
-| `generate_record_bytes` | — | no |
-| `generate_seg_id_fields_cnt` | — | no |
+| `segment_field` | `-O segment_field=NAME` | yes — the discriminator; found below the 01 as well as at it |
+| `segment_id_level0` / `segment_id_level1` | `-O segment_id_level0=R` | yes — `seg_id0` / `seg_id1` hierarchy columns |
+| `segment_id_prefix` | `-O segment_id_prefix=P` | yes — string segment ids |
+| `redefine_segment_id_map` | `-O redefine_segment_id_map:VIEW=ID` (repeatable), JSON, or `NAME => ID` | yes — only the matching REDEFINES branch is decoded |
+| `nest_children` / `segment_children` (hierarchical rebuild) | `-O nest_children=true`, `-O nest_mode=auto\|struct\|json` | yes — one row per root, children as `LIST<STRUCT>` or `children_json`; needs `segment_id_level0`; not with `keep_original`, `debug`, `non_terminals`, sharding or parted output |
+| `generate_record_id` | `-O generate_record_id=true` | yes |
+| `generate_record_bytes` | `-O generate_record_bytes=true` | yes — the raw record as hex |
+| `generate_seg_id_fields_cnt` | recognized | no — recognized, not implemented |
 
 ## Schema shaping
 | Option | mainframeconv | Status |
 |---|---|---|
-| `schema_retention_policy` collapse_root | default behaviour | partial — collapse only, no option to keep |
+| `schema_retention_policy` collapse_root | default behaviour | yes |
 | `schema_retention_policy` keep_original | `-O schema_retention_policy=keep_original` | yes |
 | `drop_group_fillers` / `drop_value_fillers` | `-O drop_*_fillers=true` | yes — (fillers also auto-renamed); **off by default here, on in Cobrix** — see USERGUIDE "FILLERs" before matching them up |
-| `filler_naming_policy` | — | no |
+| `filler_naming_policy` | recognized | no — recognized, not implemented |
 | `non_terminals` (keep group as string) | `-O non_terminals=NAME` | yes |
 | `string_trimming_policy` both/none/left/right | `-O string_trimming_policy` | yes — (keep_all ≈ none) |
 
 ## Parallelism / performance
 | Option | mainframeconv | Status |
 |---|---|---|
-| `enable_indexes` | — | no — (see BACKLOG "Large-file processing") |
-| `input_split_records` / `input_split_size_mb` | — | no |
-| compressed **input** (gzip/bzip2) | — | no — (backlog) |
+| `enable_indexes` | recognized | no — recognized, not implemented; `-shards`, `-byte-range` and `-index-slice` split a file instead |
+| `input_split_records` / `input_split_size_mb` | recognized | no — recognized, not implemented |
+| compressed **input** | gzip: detected by its magic bytes, or forced with `-O input_gzip=true` | yes for gzip; bzip2 no |
+| `target_part_mb` | `-target-part-mb 128` / `-O target_part_mb` | yes — size-bounded part-*.parquet (approx, biased low); not with `nest_children` |
 
-| `target_part_mb` (mainframeconv) | `-target-part-mb 128` | yes — size-bounded part-*.parquet (approx, biased low) |
+## Remote storage
+
+`-copybook`, `-data` and `-out` take `s3://`, `gs://`, `abfss://`, `az://` and
+`hdfs://` URLs in the `mainframeconv` command (see USERGUIDE §8b). These
+options say where a store is, never what the secret is:
+
+| Option | Status |
+|---|---|
+| `s3_endpoint`, `s3_region`, `s3_path_style` | yes |
+| `azure_account` | yes |
+| `hdfs_namenodes`, `hdfs_user`, `hdfs_service_principal` | yes |
+| `kerberos_principal`, `kerberos_keytab`, `kerberos_ccache`, `kerberos_conf` | yes |
+
+A Go program that embeds `convert` gets local files only, unless it imports
+`github.com/xogtatech/mainframeconv/storage/all` (or one backend) for its side
+effect.
+
+## Output and error handling
+| Option | mainframeconv | Status |
+|---|---|---|
+| `output_format` | `-output-format` / `-O output_format=parquet\|avro\|csv\|json\|jsonl` | yes — `orc` is refused |
+| `csv_flatten_nested` | `-csv-flatten-nested` | yes — CSV otherwise refuses groups and OCCURS |
+| `on_record_error` | `-O on_record_error=halt\|skip` | yes — skip is refused for Parquet unless `parquet_skip=true` |
+| `on_field_error` | `-O on_field_error=fail\|null` | yes |
+| `corrupt_fields` | `-O corrupt_fields=true` | yes — a `_corrupt_fields` column |
+| `record_name` | `-record-name` | yes — pick one 01 from a copybook that declares several |
+| `copybook_format` | `-copybook-format auto\|fixed\|free` | yes |
+| `ignore_spanned_flag` | `-O ignore_spanned_flag=true` | yes — no VS/VBS spanned-record reassembly |
 
 ## Debug / misc
 | Option | mainframeconv | Status |
@@ -121,10 +152,12 @@ rejected under `-O pedantic=true`.
 | `-O failed_output=keep` | extra — keep a failed run's valid partial output (default `delete`) |
 
 ## Summary
-Common-path parity is decent for **fixed-length EBCDIC with standard types**.
-The missing options cluster exactly where the feature gaps are (BACKLOG/GAP-ANALYSIS):
-variable-length framing knobs, multisegment, null detection, schema shaping, and
-the long tail of code pages / type toggles. None are architecturally blocked.
+`strict_sign_overpunch` is honoured by some output formats and not others.
+Everything above marked **no** is recognized and refused (or skipped with
+`-allow-unimplemented`): multiple copybooks, a custom record extractor, a
+custom code-page class, UTF-16 PIC N, `generate_seg_id_fields_cnt`,
+`filler_naming_policy` and the index/split options. bzip2 input is not read.
+The rest of the surface is implemented.
 
 ## Output file permissions
 
