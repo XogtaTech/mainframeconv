@@ -98,7 +98,7 @@ go mod tidy                   # resolves gomainframe, arrow-go, goavro and the s
 go build ./cmd/mainframeconv  # or: make build   (static, versioned binary)
 ```
 
-Requires Go 1.22+. The result is a single static binary with no runtime
+Requires Go 1.26.11 or later (go.mod; the patched standard library). The result is a single static binary with no runtime
 dependencies. Prebuilt cross-platform archives: see [releases](#building--cross-platform-releases).
 
 ### Behind a module proxy
