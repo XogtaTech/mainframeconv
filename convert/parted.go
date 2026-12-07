@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"strings"
 
 	"github.com/xogtatech/gomainframe/copybook"
 	"github.com/xogtatech/gomainframe/encoding"
@@ -75,6 +76,13 @@ func RunFilesParted(copybookPath, dataPath, outDir string, cfg config.Config, ta
 	}
 	if targetMB <= 0 {
 		return 0, fmt.Errorf("convert: target_part_mb must be positive")
+	}
+	// Parted output is always Parquet, so it is refused here as buildSink
+	// refuses it. Without this the first bad record poisoned the writer, every
+	// later record was counted as skipped, and the run reported success over
+	// part files with no rows.
+	if strings.EqualFold(cfg.OnRecordError, "skip") {
+		return 0, errSkipWithParquet
 	}
 
 	rcfg, err := readerConfig(cfg, root)

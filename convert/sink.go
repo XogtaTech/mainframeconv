@@ -28,6 +28,16 @@ type Sink interface {
 	Close() error
 }
 
+// errSkipWithParquet refuses on_record_error=skip wherever the writer is
+// Parquet: buildSink, and the parted path, which builds its Parquet writers
+// directly.
+var errSkipWithParquet = fmt.Errorf(
+	"convert: on_record_error=skip cannot be used with output_format=parquet — a partially " +
+		"decoded row cannot be removed from a columnar writer without misaligning every " +
+		"following value.\n  Use on_field_error=null to null just the field that failed and " +
+		"keep the record, or choose a row-oriented output_format (avro, jsonl, csv), which " +
+		"can skip a whole record safely")
+
 // buildSink selects the output writer from cfg.OutputFormat (default parquet).
 func buildSink(cfg config.Config, out io.Writer, root *copybook.Node, dec *encoding.Decoder, mixed *encoding.MixedDecoder, codec compress.Compression) (Sink, error) {
 	format := strings.ToLower(strings.TrimSpace(cfg.OutputFormat))
@@ -37,12 +47,7 @@ func buildSink(cfg config.Config, out io.Writer, root *copybook.Node, dec *encod
 	// silently shift every later value. Refuse the combination rather than emit
 	// corrupt output.
 	if (format == "" || format == "parquet") && strings.EqualFold(cfg.OnRecordError, "skip") {
-		return nil, fmt.Errorf(
-			"convert: on_record_error=skip cannot be used with output_format=parquet — a partially " +
-				"decoded row cannot be removed from a columnar writer without misaligning every " +
-				"following value.\n  Use on_field_error=null to null just the field that failed and " +
-				"keep the record, or choose a row-oriented output_format (avro, jsonl, csv), which " +
-				"can skip a whole record safely")
+		return nil, errSkipWithParquet
 	}
 
 	switch format {

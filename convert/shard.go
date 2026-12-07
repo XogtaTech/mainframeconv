@@ -98,8 +98,10 @@ func RunFilesSharded(copybookPath, dataPath, outDir string, cfg config.Config, n
 				results[i] = res{0, err}
 				return
 			}
-			defer out.Close()
+			// Close is checked: for a remote output it is the upload, and a
+			// shard whose upload failed is not a shard that was written.
 			n, err := RunWithConfig(cb, sr, out, cfg)
+			n, err = finishOutput(out, cfg, part, n, err)
 			results[i] = res{n, err}
 		}(i, sh)
 	}

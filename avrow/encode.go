@@ -214,7 +214,14 @@ func decodeIntegerCell(n *copybook.Node, cell []byte) (*big.Int, error) {
 			v, err = decode.DecodeZoned(cell, signed, n.SignLeading)
 		}
 	case copybook.Packed:
-		v, err = decode.DecodePacked(cell, signed && !n.PackedUnsigned)
+		// COMP-3U has no sign nibble: every nibble is a digit. DecodePacked
+		// with signed=false still reads the last nibble as a sign, which
+		// dropped the last digit.
+		if n.PackedUnsigned {
+			v, err = decode.DecodePackedUnsigned(cell)
+		} else {
+			v, err = decode.DecodePacked(cell, signed)
+		}
 	case copybook.Binary:
 		v, err = decode.DecodeBinaryEndian(cell, signed, !n.BinaryLittleEndian)
 	default:
