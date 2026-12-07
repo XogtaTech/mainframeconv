@@ -11,6 +11,8 @@
 package config
 
 import (
+	"github.com/apache/arrow-go/v18/arrow"
+
 	"encoding/json"
 	"fmt"
 	"sort"
@@ -20,6 +22,42 @@ import (
 
 // Config is the resolved, validated configuration.
 type Config struct {
+	// --- programmatic hooks (no option keys) ---
+	//
+	// These are for a program that embeds the converter; the command line
+	// cannot set them. They apply to Parquet output only: a run that sets
+	// Transform, AddColumns or IcebergFieldIDs with another output_format is
+	// refused rather than silently written without them.
+
+	// Transform rewrites each decoded batch before it is written. A pipeline
+	// uses it to apply its own stages (validation, tokenization) to a
+	// mainframe extract without the cleartext ever reaching a file — see
+	// parquetw.Behaviour.Transform.
+	Transform func(arrow.Record) (arrow.Record, error)
+
+	// Rename maps a sanitised source column name to the name it should be
+	// written under. Empty means every column keeps its own name.
+	//
+	// Applied to the schema tree before anything reads it, so the column names
+	// and the writer's lookup keys are derived from one set of names rather
+	// than kept in agreement by hand.
+	Rename map[string]string
+
+	// Drop lists sanitised source column names to leave out of the output
+	// entirely. Applied to the schema tree, so the column is absent from the
+	// output rather than written and ignored.
+	Drop []string
+
+	// AddColumns are constant columns not present in the source — a process
+	// timestamp, a source-system label, a batch date supplied at run time.
+	// Constant for the whole run by design: no per-row expressions.
+	AddColumns []AddedColumn
+
+	// IcebergFieldIDs stamps Iceberg field IDs into the written Parquet, so a
+	// reader does not have to fall back to matching columns by name. Only
+	// correct when the destination table was created from this file's schema.
+	IcebergFieldIDs bool
+
 	// --- copybook input ---
 	CopybookPath     string
 	CopybookContents string
@@ -104,8 +142,28 @@ type Config struct {
 	// --- behaviour ---
 	Pedantic      bool
 	OnRecordError string // halt (default) | skip
-	InputGzip     bool   // force gzip input (otherwise auto-detected)
-	TargetPartMB  int    // approximate part-file size for parted output (0=off)
+	// ParquetSkip lets on_record_error=skip drop a bad record from Parquet
+	// output: the writer takes the half-built row back out and keeps the rows
+	// around it. Off by default, when skip is refused for Parquet as before.
+	ParquetSkip bool
+	// KeepFailedOutput leaves a failed run's local output in place — a valid
+	// Parquet file of the rows written before the failure — instead of
+	// removing it. Off by default: a downstream job cannot tell an empty
+	// failure from a successful empty extract, so nothing is left behind.
+	KeepFailedOutput bool
+	// FastPath decodes flat fixed-width layouts a block of records at a time,
+	// column by column, instead of record by record. Same values; the files
+	// differ in row-group size and in having no dictionary encoding
+	// (see Dictionary). Off by default.
+	FastPath bool
+	// FastPathBlockRows is the column path's block size in records (0 means
+	// 16384, or BatchSize if larger).
+	FastPathBlockRows int
+	// ParquetDictionary is "" (each writer's default), "off", or "text"
+	// (column path only: dictionary-encode text columns).
+	ParquetDictionary string
+	InputGzip         bool // force gzip input (otherwise auto-detected)
+	TargetPartMB      int  // approximate part-file size for parted output (0=off)
 
 	// pending holds recognized-but-unimplemented options the caller set, so
 	// convert can produce one clear error listing them.
@@ -203,6 +261,8 @@ var knownOptions = map[string]bool{
 	// mainframeconv-specific
 	"compression": true, "batch": true, "target_part_mb": true,
 	"on_record_error": true, "input_gzip": true,
+	"parquet_skip": true, "failed_output": true, "fast_path": true,
+	"fast_path_block_rows": true, "parquet_dictionary": true,
 	"on_field_error": true, "on_short": true, "output_format": true, "csv_flatten_nested": true, "record_name": true, "copybook_format": true, "ignore_spanned_flag": true, "nest_children": true, "segment_children": true, "corrupt_fields": true, "nest_mode": true,
 }
 
@@ -450,6 +510,30 @@ func (c *Config) apply(key, val string) error {
 		default:
 			return fmt.Errorf("config: output_format must be parquet, avro, csv, json or jsonl")
 		}
+	case "parquet_skip":
+		c.ParquetSkip = parseBool(val, false)
+	case "failed_output":
+		switch strings.ToLower(strings.TrimSpace(val)) {
+		case "", "delete", "remove":
+			c.KeepFailedOutput = false
+		case "keep":
+			c.KeepFailedOutput = true
+		default:
+			return fmt.Errorf("config: failed_output must be delete or keep")
+		}
+	case "fast_path":
+		c.FastPath = parseBool(val, false)
+	case "fast_path_block_rows":
+		return setInt(&c.FastPathBlockRows, val, key)
+	case "parquet_dictionary":
+		switch v := strings.ToLower(strings.TrimSpace(val)); v {
+		case "", "default", "on":
+			c.ParquetDictionary = ""
+		case "off", "text":
+			c.ParquetDictionary = v
+		default:
+			return fmt.Errorf("config: parquet_dictionary must be default, off or text")
+		}
 	case "csv_flatten_nested":
 		c.CSVFlattenNested = parseBool(val, false)
 	case "record_name":
@@ -604,4 +688,15 @@ func setInt(dst *int, v, key string) error {
 	}
 	*dst = n
 	return nil
+}
+
+// AddedColumn is a constant column appended to the output.
+//
+// Mirrors parquetw.AddedColumn rather than importing it, following the same
+// split the Behaviour struct already uses: config is the user-facing shape,
+// parquetw is the writer's.
+type AddedColumn struct {
+	Name  string
+	Type  string // string | long | date | timestamp
+	Value string
 }

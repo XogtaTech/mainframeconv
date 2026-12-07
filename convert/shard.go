@@ -31,11 +31,8 @@ func RunFilesSharded(copybookPath, dataPath, outDir string, cfg config.Config, n
 	}
 	cb := string(cbBytes)
 
-	root, err := copybook.Parse(cb)
+	root, err := parseSchema(cb, cfg)
 	if err != nil {
-		return 0, err
-	}
-	if err := copybook.Layout(root); err != nil {
 		return 0, err
 	}
 	rcfg, err := readerConfig(cfg, root)
@@ -155,12 +152,19 @@ func RunFilesIndexSlice(copybookPath, dataPath, outPath string, cfg config.Confi
 	if err != nil {
 		return 0, err
 	}
-	root, err := copybook.Parse(string(cbBytes))
+	root, err := parseSchema(string(cbBytes), cfg)
 	if err != nil {
 		return 0, err
 	}
-	if err := copybook.Layout(root); err != nil {
-		return 0, err
+	// The offset index is built from framing alone. A fixed-format record
+	// whose length comes from a field inside it, or from an OCCURS DEPENDING
+	// ON counter, cannot be indexed without decoding it, and slicing such a
+	// file by the layout's nominal length cuts records in half. (RDW and BDW
+	// records carry their own lengths, so ODO is no obstacle there.)
+	if cfg.RecordLengthField != "" ||
+		(cfg.RecordFormat == config.FormatFixed && copybook.HasODO(root) && cfg.VariableSizeOccurs) {
+		return 0, fmt.Errorf("convert: index slicing needs record boundaries the framing alone gives; " +
+			"record_length_field and fixed-format OCCURS DEPENDING ON records are sized by their contents")
 	}
 	rcfg, err := readerConfig(cfg, root)
 	if err != nil {

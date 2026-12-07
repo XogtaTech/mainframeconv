@@ -95,81 +95,342 @@ func RunWithConfig(copybookText string, in io.Reader, out io.Writer, cfg config.
 	return runWithRoot(root, in, out, cfg)
 }
 
+// ShardOpener opens the nth output of a sharded run. n counts from zero, and
+// the opener is called for the first shard whether or not a second follows — a
+// run that fits in one shard must produce the same single output as an
+// unsharded one.
+type ShardOpener func(n int) (io.WriteCloser, error)
+
+// ShardStat is what one shard turned out to be. The caller needs both numbers
+// to describe the run: a manifest recording only a total cannot say which
+// object holds which rows.
+type ShardStat struct {
+	Rows  int
+	Bytes int64
+}
+
+// RunShardedWithConfig converts a copybook-described stream into one or more
+// Parquet outputs, rolling to the next when the current one reaches target
+// bytes. A target of zero writes a single output.
+//
+// Taking an opener rather than a writer is the point of the signature: rolling
+// means closing an output, and a caller writing to an object store needs that
+// close to be the upload — so it has to own creation.
+//
+// Sharding is a memory decision before it is a file-size one. The writer holds
+// a finished row group plus the batch being assembled, and on a large extract
+// whose values are also passing through a Transform that is the difference
+// between a job that fits on the source system and one that does not.
+func RunShardedWithConfig(copybookText string, in io.Reader, open ShardOpener,
+	target int64, cfg config.Config) ([]ShardStat, error) {
+	if err := cfg.RequireImplemented(); err != nil {
+		return nil, err
+	}
+	root, err := parseSchema(copybookText, cfg)
+	if err != nil {
+		return nil, err
+	}
+	stats, _, err := runWithRootSharded(root, in, open, target, cfg)
+	return stats, err
+}
+
+// RunDB2Sharded is RunShardedWithConfig for a DB2 LOAD control card. It keeps
+// RunDB2's hexadecimal-floating-point default, so the two schema sources never
+// decode the same FLOAT column differently.
+func RunDB2Sharded(loadcard string, in io.Reader, open ShardOpener,
+	target int64, cfg config.Config) ([]ShardStat, error) {
+	if err := cfg.RequireImplemented(); err != nil {
+		return nil, err
+	}
+	root, err := db2.Parse(loadcard)
+	if err != nil {
+		return nil, err
+	}
+	if !cfg.FloatingPointIBM {
+		cfg.FloatingPointIBM = true // DB2 z/OS FLOAT is HFP
+	}
+	stats, _, err := runWithRootSharded(root, in, open, target, cfg)
+	return stats, err
+}
+
+// nopWriteCloser adapts the single-output path onto the sharded one. Close is a
+// no-op because the caller of runWithRoot owns the writer it passed in and
+// closes it itself; closing here would finalize an output twice.
+type nopWriteCloser struct{ io.Writer }
+
+func (nopWriteCloser) Close() error { return nil }
+
 // runWithRoot drives the reader→writer pipeline for an already-laid-out schema
-// root — from a copybook (copybook.Parse+Layout) or a DB2 LOAD card (db2.Parse).
+// root — from a copybook (parseSchema) or a DB2 LOAD card (db2.Parse).
+//
+// One shard, expressed as the sharded run with no target, so there is a single
+// record loop rather than two that have to be kept in agreement. The count is
+// the records written, including those of a run that then failed.
 func runWithRoot(root *copybook.Node, in io.Reader, out io.Writer, cfg config.Config) (int, error) {
+	_, count, err := runWithRootSharded(root, in,
+		func(int) (io.WriteCloser, error) { return nopWriteCloser{out}, nil }, 0, cfg)
+	return count, err
+}
+
+// recordWriter is what the record loop needs of an output: the Parquet record
+// writer, the column-at-a-time FlatWriter, or a row-oriented Sink.
+type recordWriter interface {
+	WriteRecord(rec []byte) error
+	Close() error
+	BytesWritten() int64
+}
+
+// rowWriter gives a row-oriented Sink the shape of a recordWriter. Its size is
+// not tracked, which is why size-based rolling is Parquet only.
+type rowWriter struct{ Sink }
+
+func (rowWriter) BytesWritten() int64 { return 0 }
+
+func isParquet(cfg config.Config) bool {
+	f := strings.ToLower(strings.TrimSpace(cfg.OutputFormat))
+	return f == "" || f == "parquet"
+}
+
+func runWithRootSharded(root *copybook.Node, in io.Reader, open ShardOpener,
+	target int64, cfg config.Config) ([]ShardStat, int, error) {
 	copybook.ResolveFillers(root, cfg.DropGroupFillers, cfg.DropValueFillers)
+	applyRename(root, cfg.Rename)
+	applyDrop(root, cfg.Drop)
 	if cfg.NestChildren {
 		if cfg.SegmentIdLevel0 == "" {
-			return 0, fmt.Errorf("convert: nest_children requires segment_id_level0 (the root marker)")
+			return nil, 0, fmt.Errorf("convert: nest_children requires segment_id_level0 (the root marker)")
 		}
 		if cfg.SchemaKeepOriginal || cfg.Debug != "" || len(cfg.NonTerminals) > 0 {
-			return 0, fmt.Errorf("convert: nest_children can't be combined with keep_original, debug or non_terminals")
+			return nil, 0, fmt.Errorf("convert: nest_children can't be combined with keep_original, debug or non_terminals")
 		}
+		// A nested record can span a flush, so a shard boundary could cut a
+		// parent from its children. Refused rather than rolled, the same way
+		// RunFilesParted refuses it.
+		if target > 0 {
+			return nil, 0, fmt.Errorf("convert: nest_children can't be combined with sharding")
+		}
+	}
+	parquetOut := isParquet(cfg)
+	if !parquetOut {
+		if cfg.Transform != nil || len(cfg.AddColumns) > 0 || cfg.IcebergFieldIDs {
+			return nil, 0, fmt.Errorf("convert: Transform, AddColumns and IcebergFieldIDs apply to Parquet output only, not output_format=%s", cfg.OutputFormat)
+		}
+		if target > 0 {
+			return nil, 0, fmt.Errorf("convert: rolling to a new output by size needs Parquet output, not output_format=%s", cfg.OutputFormat)
+		}
+	} else if strings.EqualFold(cfg.OnRecordError, "skip") && !cfg.ParquetSkip {
+		return nil, 0, errSkipWithParquet
 	}
 
 	rcfg, err := readerConfig(cfg, root)
 	if err != nil {
-		return 0, err
+		return nil, 0, err
 	}
 	dec, mixed, err := encoding.BuildDecoders(codePageFor(cfg), trimPolicy(cfg.StringTrimming))
 	if err != nil {
-		return 0, err
+		return nil, 0, err
 	}
 	codec, err := parseCodec(cfg.Compression)
 	if err != nil {
-		return 0, err
+		return nil, 0, err
 	}
-
-	sink, err := buildSink(cfg, out, root, dec, mixed, codec)
-	if err != nil {
-		return 0, err
-	}
-
 	if cfg.RecordLengthField != "" {
 		prefix, resolver, err := lenfield.Build(root, cfg.RecordLengthField, cfg.RecordLengthMap, dec)
 		if err != nil {
-			_ = sink.Close()
-			return 0, err
+			return nil, 0, err
 		}
 		rcfg.LengthPrefixSize = prefix
 		rcfg.LengthResolver = resolver
 	}
-
 	in, err = wrapGzip(in, cfg.InputGzip)
 	if err != nil {
-		_ = sink.Close()
-		return 0, err
+		return nil, 0, err
 	}
-	rr := reader.NewWithConfig(in, rcfg)
+
+	// The column-at-a-time path, for flat fixed-width layouts. See fast.go.
+	var fast *fastPath
+	if parquetOut {
+		fast = newFastPath(root, rcfg, dec, mixed, cfg)
+	}
+
+	var (
+		stats     []ShardStat
+		w         recordWriter
+		flat      *parquetw.FlatWriter
+		sink      io.WriteCloser
+		shardRows int
+	)
+	// openShard starts the next output. Both handles are replaced together;
+	// anything that leaves one live and the other closed leaks a file handle or
+	// finalizes an output nobody is writing to.
+	openShard := func() error {
+		s, err := open(len(stats))
+		if err != nil {
+			return err
+		}
+		switch {
+		case fast != nil:
+			fwr, err := parquetw.NewFlatWriter(s, root, dec, codec, cfg.BatchSize, behaviourFor(cfg))
+			if err != nil {
+				_ = s.Close()
+				return err
+			}
+			sink, w, flat, shardRows = s, fwr, fwr, 0
+		case parquetOut:
+			nw, err := parquetw.NewWriter(s, root, dec, codec, cfg.BatchSize, behaviourFor(cfg))
+			if err != nil {
+				_ = s.Close()
+				return err
+			}
+			nw.SetDBCS(mixed)
+			sink, w, shardRows = s, nw, 0
+		default:
+			rs, err := buildSink(cfg, s, root, dec, mixed, codec)
+			if err != nil {
+				_ = s.Close()
+				return err
+			}
+			sink, w, shardRows = s, rowWriter{rs}, 0
+		}
+		return nil
+	}
+	// closeShard finalizes the current output and records what it turned out to
+	// be. The Parquet close writes the footer, so the byte count is only true
+	// afterwards.
+	closeShard := func() error {
+		if w == nil {
+			return nil
+		}
+		if err := w.Close(); err != nil {
+			_ = sink.Close()
+			w, flat, sink = nil, nil, nil
+			return err
+		}
+		bytes := w.BytesWritten()
+		if err := sink.Close(); err != nil {
+			w, flat, sink = nil, nil, nil
+			return err
+		}
+		stats = append(stats, ShardStat{Rows: shardRows, Bytes: bytes})
+		w, flat, sink = nil, nil, nil
+		return nil
+	}
+	abandon := func() {
+		if w != nil {
+			_ = w.Close()
+		}
+		if sink != nil {
+			_ = sink.Close()
+		}
+		w, flat, sink = nil, nil, nil
+	}
+	if err := openShard(); err != nil {
+		return nil, 0, err
+	}
+
 	skip := strings.EqualFold(cfg.OnRecordError, "skip")
 	count, skipped := 0, 0
+	// prevBytes and lastDelta track how much a row group costs, so the cut
+	// happens before one more would overshoot the target rather than after.
+	var prevBytes, lastDelta int64
+	// maybeRoll cuts to the next output when the current one is big enough. It
+	// is called after every record on the record path and after every block on
+	// the column path.
+	maybeRoll := func() error {
+		if target <= 0 {
+			return nil
+		}
+		// BytesWritten counts finalized row groups only, so this can only roll
+		// on a row-group boundary — which is exactly where a Parquet file may
+		// be cut.
+		if b := w.BytesWritten(); b > 0 {
+			if b > prevBytes {
+				lastDelta = b - prevBytes
+				prevBytes = b
+			}
+			if b+lastDelta >= target {
+				if err := closeShard(); err != nil {
+					return err
+				}
+				if err := openShard(); err != nil {
+					return err
+				}
+				prevBytes, lastDelta = 0, 0
+			}
+		}
+		return nil
+	}
+
+	if fast != nil {
+		rest, fail, err := fast.run(in, func() *parquetw.FlatWriter { return flat }, func(rec []byte) error {
+			if err := w.WriteRecord(rec); err != nil {
+				if skip {
+					skipped++
+					return nil
+				}
+				abandon()
+				return fmt.Errorf("writing record %d: %w", count+1, err)
+			}
+			count++
+			shardRows++
+			return nil
+		}, func(rows int) error {
+			count += rows
+			shardRows += rows
+			return maybeRoll()
+		})
+		switch fail {
+		case failRead:
+			abandon()
+			return stats, count, fmt.Errorf("reading record %d: %w", count+1, err)
+		case failWrite:
+			abandon()
+			return stats, count, fmt.Errorf("writing record %d: %w", count+1, err)
+		case failDone:
+			abandon()
+			return stats, count, err
+		case failNone:
+			// Only a partial final record is left, and the record reader owns
+			// the verdict on it. It must not be sniffed for gzip: the stream's
+			// head was, and this is not the head.
+			rcfg.NoDecompress = true
+		}
+		in = rest
+	}
+
+	rr := reader.NewWithConfig(in, rcfg)
 	for {
 		rec, err := rr.Next()
 		if err == io.EOF {
 			break
 		}
 		if err != nil {
-			_ = sink.Close()
-			return count, fmt.Errorf("reading record %d: %w", count+1, err)
+			abandon()
+			return stats, count, fmt.Errorf("reading record %d: %w", count+1, err)
 		}
-		if err := sink.WriteRecord(rec); err != nil {
+		if err := w.WriteRecord(rec); err != nil {
 			if skip {
 				skipped++
 				continue
 			}
-			_ = sink.Close()
-			return count, fmt.Errorf("writing record %d: %w", count+1, err)
+			abandon()
+			return stats, count, fmt.Errorf("writing record %d: %w", count+1, err)
 		}
 		count++
+		shardRows++
+
+		if err := maybeRoll(); err != nil {
+			abandon()
+			return stats, count, err
+		}
 	}
 	if skipped > 0 {
 		fmt.Fprintf(os.Stderr, "warning: skipped %d unparseable record(s)\n", skipped)
 	}
-	if err := sink.Close(); err != nil {
-		return count, err
+	if err := closeShard(); err != nil {
+		return stats, count, err
 	}
-	return count, nil
+	return stats, count, nil
 }
 
 // RunDB2 converts a DB2 (z/OS) UNLOAD stream described by a LOAD control card —
@@ -443,4 +704,78 @@ func parseCodec(s string) (compress.Compression, error) {
 	default:
 		return compress.Codecs.Snappy, fmt.Errorf("convert: unknown compression %q", s)
 	}
+}
+
+// applyRename rewrites leaf column names in the schema tree.
+//
+// It runs here, on the tree, rather than on the emitted schema, because the
+// writers derive two things from these nodes: the field names and the keys
+// they look decoders up by. Renaming the schema alone would leave those two
+// disagreeing, and the symptom would be empty columns rather than an error.
+//
+// Matching is on the sanitised name — what the column will actually be called —
+// so the caller writes the alias against the name it sees, not the raw COBOL.
+func applyRename(root *copybook.Node, rename map[string]string) {
+	if len(rename) == 0 {
+		return
+	}
+	var walk func(n *copybook.Node)
+	walk = func(n *copybook.Node) {
+		if len(n.Children) == 0 {
+			if n.Drop || n.Name == "" {
+				return
+			}
+			if target, ok := rename[parquetw.Sanitize(n.Name)]; ok {
+				n.Name = target
+			}
+			return
+		}
+		for _, c := range n.Children {
+			walk(c)
+		}
+	}
+	walk(root)
+}
+
+// applyDrop marks leaf columns to be left out of the output.
+//
+// It sets the same Drop flag the copybook parser uses for FILLER, so a skipped
+// column is absent from the schema and from every row rather than written and
+// then ignored — nothing downstream has to know it was ever there.
+//
+// It runs after applyRename, so a column renamed and dropped in the same run
+// is matched by its new name.
+func applyDrop(root *copybook.Node, drop []string) {
+	if len(drop) == 0 {
+		return
+	}
+	wanted := make(map[string]bool, len(drop))
+	for _, name := range drop {
+		wanted[name] = true
+	}
+	var walk func(n *copybook.Node)
+	walk = func(n *copybook.Node) {
+		if len(n.Children) == 0 {
+			if n.Name != "" && wanted[parquetw.Sanitize(n.Name)] {
+				n.Drop = true
+			}
+			return
+		}
+		for _, c := range n.Children {
+			walk(c)
+		}
+	}
+	walk(root)
+}
+
+// addedFor maps the config's constant columns onto the writer's shape.
+func addedFor(cfg config.Config) []parquetw.AddedColumn {
+	if len(cfg.AddColumns) == 0 {
+		return nil
+	}
+	out := make([]parquetw.AddedColumn, 0, len(cfg.AddColumns))
+	for _, c := range cfg.AddColumns {
+		out = append(out, parquetw.AddedColumn{Name: c.Name, Type: c.Type, Value: c.Value})
+	}
+	return out
 }

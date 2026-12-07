@@ -87,3 +87,25 @@ func TestASCIIImplemented(t *testing.T) {
 		t.Errorf("record_format=D should map to FormatASCIIText, got %v", c.RecordFormat)
 	}
 }
+
+func TestFoldedOptions(t *testing.T) {
+	c, err := FromOptions(map[string]string{
+		"parquet_skip": "true", "failed_output": "keep", "fast_path": "true",
+		"fast_path_block_rows": "512", "parquet_dictionary": "text",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !c.ParquetSkip || !c.KeepFailedOutput || !c.FastPath || c.FastPathBlockRows != 512 || c.ParquetDictionary != "text" {
+		t.Fatalf("options not applied: %+v", c)
+	}
+	d := Default()
+	if d.ParquetSkip || d.KeepFailedOutput || d.FastPath || d.ParquetDictionary != "" {
+		t.Fatal("the folded behaviours must be off by default")
+	}
+	for k, v := range map[string]string{"failed_output": "maybe", "parquet_dictionary": "sometimes"} {
+		if _, err := FromOptions(map[string]string{k: v}); err == nil {
+			t.Errorf("%s=%s must be rejected", k, v)
+		}
+	}
+}

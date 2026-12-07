@@ -15,7 +15,6 @@ import (
 	"github.com/xogtatech/gomainframe/encoding"
 	"github.com/xogtatech/mainframeconv/avrow"
 	"github.com/xogtatech/mainframeconv/config"
-	"github.com/xogtatech/mainframeconv/parquetw"
 )
 
 // Sink consumes raw mainframe records and writes them in some output format.
@@ -29,35 +28,26 @@ type Sink interface {
 }
 
 // errSkipWithParquet refuses on_record_error=skip wherever the writer is
-// Parquet: buildSink, and the parted path, which builds its Parquet writers
-// directly.
+// Parquet — the record loop and the parted path — unless parquet_skip is set.
+//
+// The Parquet writer builds each row column by column. A record that fails
+// part-way is taken back out (the rows around it are kept), so skipping it is
+// safe; it stays opt-in because it was refused for so long that a caller may
+// rely on the refusal.
 var errSkipWithParquet = fmt.Errorf(
-	"convert: on_record_error=skip cannot be used with output_format=parquet — a partially " +
-		"decoded row cannot be removed from a columnar writer without misaligning every " +
-		"following value.\n  Use on_field_error=null to null just the field that failed and " +
-		"keep the record, or choose a row-oriented output_format (avro, jsonl, csv), which " +
-		"can skip a whole record safely")
+	"convert: on_record_error=skip with output_format=parquet needs parquet_skip=true, " +
+		"which drops each bad record and keeps the rows around it.\n  Or use " +
+		"on_field_error=null to null just the field that failed and keep the record, or " +
+		"choose a row-oriented output_format (avro, jsonl, csv)")
 
-// buildSink selects the output writer from cfg.OutputFormat (default parquet).
+// buildSink builds the writer for a row-oriented cfg.OutputFormat. Parquet is
+// not built here: the record loop builds it, because it is the one format that
+// can roll to a new output by size and take the column-at-a-time path.
 func buildSink(cfg config.Config, out io.Writer, root *copybook.Node, dec *encoding.Decoder, mixed *encoding.MixedDecoder, codec compress.Compression) (Sink, error) {
 	format := strings.ToLower(strings.TrimSpace(cfg.OutputFormat))
-
-	// Parquet builds each row column by column, so a record that fails part-way
-	// cannot be un-appended: skipping it would leave the columns misaligned and
-	// silently shift every later value. Refuse the combination rather than emit
-	// corrupt output.
-	if (format == "" || format == "parquet") && strings.EqualFold(cfg.OnRecordError, "skip") {
-		return nil, errSkipWithParquet
-	}
-
 	switch format {
 	case "", "parquet":
-		w, err := parquetw.NewWriter(out, root, dec, codec, cfg.BatchSize, behaviourFor(cfg))
-		if err != nil {
-			return nil, err
-		}
-		w.SetDBCS(mixed)
-		return w, nil
+		return nil, fmt.Errorf("convert: buildSink does not build Parquet; the record loop does")
 	case "avro":
 		return avrow.NewWriter(out, root, dec, canonOptionsFor(cfg, mixed),
 			cfg.Compression, cfg.BatchSize, cfg.StrictIntegralPrecision, cfg.DisplayPicAlwaysString)

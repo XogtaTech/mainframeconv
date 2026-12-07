@@ -30,6 +30,10 @@ func codePageFor(cfg config.Config) string {
 // shared by the normal and parted writers).
 func behaviourFor(cfg config.Config) parquetw.Behaviour {
 	return parquetw.Behaviour{
+		Transform:            cfg.Transform,
+		AddColumns:           addedFor(cfg),
+		IcebergFieldIDs:      cfg.IcebergFieldIDs,
+		Dictionary:           cfg.ParquetDictionary,
 		NullDetection:        cfg.ImprovedNullDetection,
 		StrictDecimal:        cfg.StrictIntegralPrecision,
 		FloatIBM:             cfg.FloatingPointIBM,
@@ -63,25 +67,25 @@ func RunFilesParted(copybookPath, dataPath, outDir string, cfg config.Config, ta
 	if err != nil {
 		return 0, err
 	}
-	root, err := copybook.Parse(string(cbBytes))
+	root, err := parseSchema(string(cbBytes), cfg)
 	if err != nil {
 		return 0, err
 	}
-	if err := copybook.Layout(root); err != nil {
-		return 0, err
-	}
 	copybook.ResolveFillers(root, cfg.DropGroupFillers, cfg.DropValueFillers)
+	applyRename(root, cfg.Rename)
+	applyDrop(root, cfg.Drop)
 	if cfg.NestChildren {
 		return 0, fmt.Errorf("convert: target_part_mb (parted output) is not supported with nest_children")
 	}
 	if targetMB <= 0 {
 		return 0, fmt.Errorf("convert: target_part_mb must be positive")
 	}
-	// Parted output is always Parquet, so it is refused here as buildSink
-	// refuses it. Without this the first bad record poisoned the writer, every
-	// later record was counted as skipped, and the run reported success over
-	// part files with no rows.
-	if strings.EqualFold(cfg.OnRecordError, "skip") {
+	// Parted output is always Parquet, so skip is refused here as the record
+	// loop refuses it, unless parquet_skip is set.
+	if !isParquet(cfg) {
+		return 0, fmt.Errorf("convert: target_part_mb (parted output) writes Parquet only, not output_format=%s", cfg.OutputFormat)
+	}
+	if strings.EqualFold(cfg.OnRecordError, "skip") && !cfg.ParquetSkip {
 		return 0, errSkipWithParquet
 	}
 
@@ -173,7 +177,10 @@ func RunFilesParted(copybookPath, dataPath, outDir string, cfg config.Config, ta
 					_ = curFile.Close()
 					return total, err
 				}
-				_ = curFile.Close()
+				// Checked: for a remote part, Close is the upload.
+				if err := curFile.Close(); err != nil {
+					return total, err
+				}
 				partIdx++
 				if err := openPart(); err != nil {
 					return total, err

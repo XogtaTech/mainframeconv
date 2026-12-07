@@ -69,7 +69,9 @@ func createOutput(cfg config.Config, ref string) (io.WriteCloser, error) {
 // commit point of the upload, so an error there means the object was never
 // completed and the run must not report success.
 //
-// A failed run removes a local part-written file so no downstream job reads it.
+// A failed run removes a local part-written file so no downstream job reads it,
+// unless cfg.KeepFailedOutput asks for it to be kept (the Parquet writers
+// finalize a valid file of the rows written before the failure).
 // A remote object is left to the store's own semantics: a multipart upload that
 // never completed does not appear, and one that did is replaced by the next
 // run rather than deleted here — issuing a delete on a failure path risks
@@ -80,7 +82,7 @@ func finishOutput(w io.WriteCloser, cfg config.Config, ref string, n int, err er
 		err = cerr
 	}
 	if err != nil {
-		if !storage.IsRemote(ref) {
+		if !storage.IsRemote(ref) && !cfg.KeepFailedOutput {
 			_ = os.Remove(ref)
 		}
 		return 0, err

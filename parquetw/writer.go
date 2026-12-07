@@ -33,6 +33,7 @@ type Behaviour struct {
 	SegmentField         string            // segment_field discriminator
 	SegmentIdLevel0      string            // hierarchical: value marking a root record
 	RedefineSegmentIdMap map[string]string // upper(name) -> segment-id value
+	AddColumns           []AddedColumn     // constant columns not present in the source
 	GenerateRecordId     bool              // generate_record_id
 	GenerateRecordBytes  bool              // generate_record_bytes (raw record as hex string)
 	OnFieldErrorNull     bool              // on decode error, null the field instead of failing
@@ -44,6 +45,33 @@ type Behaviour struct {
 	NestChildren         bool              // nest level-1 children under level-0 roots
 	NestMode             string            // auto | struct | json (children representation)
 	FieldCodePages       map[string]string // field_code_page: sanitized name -> code page
+
+	// IcebergFieldIDs writes Iceberg field IDs into the Parquet schema.
+	//
+	// Off by default because it is only correct when the destination table's
+	// schema is the one this file describes — this package decodes mainframe
+	// records and knows nothing about any table. The caller that does know,
+	// and that commits the file, is the one that turns it on.
+	IcebergFieldIDs bool
+
+	// Dictionary chooses Parquet dictionary encoding: "" is each writer's
+	// default (on for the record writer, off for the column-at-a-time
+	// FlatWriter), "off" turns it off everywhere, and "text" turns it on for
+	// the FlatWriter's text columns only (the record writer keeps its default).
+	//
+	// A dictionary is actively harmful for high-cardinality columns such as
+	// tokens: the dictionary never converges, and a CPU profile of a warm
+	// 100M-row run spent 12.6% of all samples in arrow's hash-table lookup
+	// and another 6.4% growing it.
+	Dictionary string
+
+	// Transform rewrites each batch on its way to the file. It is how a
+	// pipeline applies its own stages (validation, tokenization) to decoded
+	// records without the cleartext ever reaching a file: the alternative —
+	// decode to a temporary file and re-read it — puts it on disk.
+	//
+	// nil means write what was decoded.
+	Transform func(arrow.Record) (arrow.Record, error)
 
 	fieldDec map[string]*encoding.Decoder // built by NewWriter
 	dbcs     *encoding.MixedDecoder       // set via Writer.SetDBCS for mixed host pages
@@ -63,6 +91,7 @@ type Writer struct {
 	segField        *copybook.Node
 	segFieldAt      int // record offset of segField (Node.Offset is parent-relative)
 	targets         map[string]bool
+	added           []addedField
 	recordCount     int64
 	dataCols        int // number of non-dropped top-level data columns
 	hier            bool
@@ -71,7 +100,6 @@ type Writer struct {
 	debugNodes      []*copybook.Node
 	nontermNodes    []*copybook.Node
 	nest            bool
-	failed          bool // a record failed mid-append; the builders are ragged
 	nestJSON        bool
 	childrenCol     int
 	canonOpt        canon.Options
@@ -122,7 +150,7 @@ func NewWriter(w io.Writer, root *copybook.Node, dec *encoding.Decoder, codec co
 
 	var fields []arrow.Field
 	if bhv.SchemaKeepOriginal {
-		fields = []arrow.Field{{Name: sanitize(root.Name), Type: arrow.StructOf(dataFields...), Nullable: true}}
+		fields = []arrow.Field{{Name: Sanitize(root.Name), Type: arrow.StructOf(dataFields...), Nullable: true}}
 	} else {
 		fields = append(fields, dataFields...)
 	}
@@ -145,7 +173,7 @@ func NewWriter(w io.Writer, root *copybook.Node, dec *encoding.Decoder, codec co
 		}
 		if bhv.Debug {
 			debugNodes = append(debugNodes, c)
-			fields = append(fields, arrow.Field{Name: names.take(sanitize(c.Name) + "_debug"), Type: arrow.BinaryTypes.String, Nullable: true})
+			fields = append(fields, arrow.Field{Name: names.take(Sanitize(c.Name) + "_debug"), Type: arrow.BinaryTypes.String, Nullable: true})
 		}
 	}
 	for _, c := range root.Children {
@@ -154,7 +182,7 @@ func NewWriter(w io.Writer, root *copybook.Node, dec *encoding.Decoder, codec co
 		}
 		if ntset[strings.ToUpper(c.Name)] {
 			nontermNodes = append(nontermNodes, c)
-			fields = append(fields, arrow.Field{Name: names.take(sanitize(c.Name) + "_raw"), Type: arrow.BinaryTypes.String, Nullable: true})
+			fields = append(fields, arrow.Field{Name: names.take(Sanitize(c.Name) + "_raw"), Type: arrow.BinaryTypes.String, Nullable: true})
 		}
 	}
 
@@ -175,9 +203,29 @@ func NewWriter(w io.Writer, root *copybook.Node, dec *encoding.Decoder, codec co
 	if bhv.GenerateRecordBytes {
 		fields = append(fields, arrow.Field{Name: names.take("record_bytes"), Type: arrow.BinaryTypes.String})
 	}
+	// Constant columns last, so the source columns keep the order the copybook
+	// declares them in and a reader can still follow the record layout. Their
+	// names are the caller's own, so they are not suffixed: a clash is the
+	// caller's to resolve, not the writer's to rename silently.
+	added, err := resolveAdded(bhv.AddColumns)
+	if err != nil {
+		return nil, err
+	}
+	for _, a := range added {
+		fields = append(fields, a.field)
+	}
+	// Last, so every column the file will actually contain is numbered —
+	// source, generated and constant alike — in the order they are written.
+	if bhv.IcebergFieldIDs {
+		fields = AssignFieldIDs(fields)
+	}
 	schema := arrow.NewSchema(fields, nil)
 	cw := &countWriter{w: w}
-	props := parquet.NewWriterProperties(parquet.WithCompression(codec))
+	opts := []parquet.WriterProperty{parquet.WithCompression(codec)}
+	if strings.EqualFold(strings.TrimSpace(bhv.Dictionary), "off") {
+		opts = append(opts, parquet.WithDictionaryDefault(false))
+	}
+	props := parquet.NewWriterProperties(opts...)
 	fw, err := pqarrow.NewFileWriter(schema, cw, props, pqarrow.DefaultWriterProps())
 	if err != nil {
 		return nil, err
@@ -199,6 +247,7 @@ func NewWriter(w io.Writer, root *copybook.Node, dec *encoding.Decoder, codec co
 	return &Writer{
 		schema:       schema,
 		root:         root,
+		added:        added,
 		fw:           fw,
 		count:        cw,
 		rb:           array.NewRecordBuilder(memory.NewGoAllocator(), schema),
@@ -218,25 +267,7 @@ func NewWriter(w io.Writer, root *copybook.Node, dec *encoding.Decoder, codec co
 	}, nil
 }
 
-// WriteRecord decodes one raw record and appends it to the current batch.
-// WriteRecord decodes one raw record and appends it to the column builders.
-//
-// A record is appended column by column, so a failure part-way through leaves
-// the builders ragged — different columns holding different numbers of rows.
-// Arrow panics when such a set is flushed, so the first failure poisons the
-// writer: no further records are accepted and Close skips the flush. The
-// conversion has already failed at that point and its output file is discarded.
-func (w *Writer) WriteRecord(rec []byte) error {
-	if w.failed {
-		return fmt.Errorf("parquetw: writer is in a failed state after an earlier record")
-	}
-	if err := w.writeRecord(rec); err != nil {
-		w.failed = true
-		return err
-	}
-	return nil
-}
-
+// writeRecord decodes one raw record and appends it to the current batch.
 func (w *Writer) writeRecord(rec []byte) error {
 	if w.nest {
 		return w.writeNest(rec)
@@ -370,6 +401,12 @@ func (w *Writer) finishRecord(rec []byte, segID string) error {
 		sb.Append(hex.EncodeToString(rec))
 		next++
 	}
+	if len(w.added) > 0 {
+		var err error
+		if next, err = appendAdded(w.rb, w.added, next); err != nil {
+			return err
+		}
+	}
 	w.recordCount++
 	w.pending++
 	if w.pending >= w.batch {
@@ -401,7 +438,15 @@ func (w *Writer) flush() error {
 	}
 	rec := w.rb.NewRecord()
 	defer rec.Release()
-	if err := w.fw.Write(rec); err != nil {
+	out := rec
+	if w.bhv.Transform != nil {
+		t, err := w.bhv.Transform(rec)
+		if err != nil {
+			return err
+		}
+		out = t
+	}
+	if err := w.fw.Write(out); err != nil {
 		return err
 	}
 	w.pending = 0
@@ -410,11 +455,6 @@ func (w *Writer) flush() error {
 
 // Close flushes the final batch and finalizes the Parquet footer.
 func (w *Writer) Close() error {
-	if w.failed {
-		// Ragged builders: flushing would panic inside Arrow. Release the file
-		// handle and let the original error stand.
-		return w.fw.Close()
-	}
 	if w.nest {
 		if err := w.flushPending(); err != nil {
 			_ = w.fw.Close()
@@ -552,7 +592,7 @@ func appendScalarStrict(b array.Builder, n *copybook.Node, cell []byte, dec *enc
 			return nil
 		}
 		if bhv.fieldDec != nil {
-			if fd, ok := bhv.fieldDec[sanitize(n.Name)]; ok {
+			if fd, ok := bhv.fieldDec[Sanitize(n.Name)]; ok {
 				bb.Append(fd.String(cell))
 				return nil
 			}

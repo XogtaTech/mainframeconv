@@ -206,7 +206,42 @@ convert.RunFilesSharded(cpy, dat, outDir, cfg, 8)     // 8 parallel in-process s
 convert.RunFilesParted(cpy, dat, outDir, cfg, 128)    // ~128 MB part files
 convert.RunFilesRange(cpy, dat, out, cfg, start, end) // one record-aligned byte range
 convert.RunFilesIndexSlice(cpy, dat, out, cfg, 3, 8)  // slice 3 of 8
+
+// Your own outputs (an object store, a pipe), rolling to the next one when
+// the current reaches ~128 MB. Each returned ShardStat says what one holds.
+stats, err := convert.RunShardedWithConfig(copybookText, reader, func(n int) (io.WriteCloser, error) {
+    return openPart(n)
+}, 128<<20, cfg)
 ```
+
+### Embedding: hooks and the column path
+
+A program that embeds the converter can go further than the command line.
+These are Go fields on `config.Config` with no `-O` key, and apply to Parquet
+output only (another `output_format` with any of them set is refused):
+
+| Field | What it does |
+|---|---|
+| `Transform func(arrow.Record) (arrow.Record, error)` | rewrites each batch before it is written — validation or tokenization in flight, with no cleartext temp file |
+| `Rename map[string]string` | writes a column under another name (keyed by the sanitised name); applies to every output format |
+| `Drop []string` | leaves columns out entirely (sanitised names); applies to every output format |
+| `AddColumns []config.AddedColumn` | constant columns (`string`, `long`, `date`, `timestamp`) appended after the data and generated columns |
+| `IcebergFieldIDs bool` | stamps Iceberg field IDs into the Parquet schema, numbered 1.. in written order |
+
+And these behaviours, off by default, are options (`-O key=value` or the
+same-named `Config` fields):
+
+| Option | Effect |
+|---|---|
+| `fast_path=true` | flat fixed-width layouts are decoded a block of records at a time, column by column. Same values as the record path; the files differ in row-group size and have no dictionary encoding (see `parquet_dictionary`). Layouts it cannot reproduce exactly stay on the record path |
+| `fast_path_block_rows=N` | the column path's block (and row-group) size; default 16384 |
+| `parquet_dictionary=off\|text` | `off` turns Parquet dictionary encoding off everywhere; `text` turns it on for text columns on the column path |
+| `parquet_skip=true` | lets `on_record_error=skip` drop a bad record from Parquet output — the half-built row is taken back out and the rows around it are kept. Without it skip is refused for Parquet |
+| `failed_output=keep` | a failed run leaves its local output: a valid Parquet file of the rows before the failure. The default (`delete`) removes it, so no downstream job mistakes a failure for an empty extract |
+
+`import _ "github.com/xogtatech/mainframeconv/parquetw/fastsnappy"` swaps in a
+faster Snappy encoder for every Parquet file the program writes — standard
+Snappy, a few percent larger, about twice as fast to write.
 
 ## Guide: cookbook
 
@@ -331,7 +366,9 @@ copybook order. The same applies to generated columns: if a copybook already
 has a `RECORD-ID`, its column keeps that name and `-generate-record-id` emits
 `record_id2`. Names are made unique within one struct only, so a name reused in
 a different group is left alone, and `field_code_page` is still keyed by the
-plain copybook name rather than the suffixed one.
+plain copybook name rather than the suffixed one. The rule is the same on the
+column path (`fast_path`). Constant columns added through `AddColumns` keep
+the names the caller gave them.
 
 ### Record formats
 

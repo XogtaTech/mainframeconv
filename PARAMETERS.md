@@ -114,6 +114,11 @@ rejected under `-O pedantic=true`.
 | `-reclen-only` | extra — print derived record length |
 | `-batch` | extra — Arrow record-batch sizing |
 | `-stats` | extra — elapsed time, throughput, CPU and peak RSS to stderr (default on; `-stats=false` to silence) |
+| `-O fast_path=true` | extra — column-at-a-time decode of flat fixed-width layouts (off by default) |
+| `-O fast_path_block_rows=N` | extra — column path block / row-group size (default 16384) |
+| `-O parquet_dictionary=off\|text` | extra — Parquet dictionary encoding off, or on for text columns on the column path |
+| `-O parquet_skip=true` | extra — `on_record_error=skip` drops bad records from Parquet output instead of being refused |
+| `-O failed_output=keep` | extra — keep a failed run's valid partial output (default `delete`) |
 
 ## Summary
 Common-path parity is decent for **fixed-length EBCDIC with standard types**.
