@@ -254,5 +254,9 @@ func directSupported(opt canon.Options) bool {
 		opt.SegmentIdLevel0 == "" &&
 		opt.OnShort == "" &&
 		opt.DBCS == nil &&
-		!opt.DisplayAlwaysString
+		!opt.DisplayAlwaysString &&
+		// strict_sign_overpunch is canon's to apply: on the canon path a
+		// strict reject is the same decision, with the same error, as in
+		// every other format, rather than this encoder's lenient zoned decode.
+		!opt.StrictOverpunch
 }

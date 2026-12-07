@@ -53,6 +53,7 @@ func behaviourFor(cfg config.Config) parquetw.Behaviour {
 		NestChildren:         cfg.NestChildren,
 		NestMode:             cfg.NestMode,
 		FieldCodePages:       cfg.FieldCodePages,
+		StrictOverpunch:      cfg.StrictSignOverpunch,
 	}
 }
 

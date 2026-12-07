@@ -111,7 +111,9 @@ func rawIntW(n *copybook.Node, cell []byte) (int64, bool) {
 	if n.Pic == nil || n.Pic.Category != copybook.CatNumeric {
 		return 0, false
 	}
-	v, err := decodeInteger(n, cell)
+	// Lenient, as canon's ODO counter read is: the counter's own column is
+	// still decoded strictly, when asked, as it is written.
+	v, err := decodeInteger(n, cell, false)
 	if err != nil || !v.IsInt64() {
 		return 0, false
 	}

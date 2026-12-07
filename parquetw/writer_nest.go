@@ -45,6 +45,7 @@ func buildCanonOpt(bhv Behaviour) canon.Options {
 		StrictDecimal:        bhv.StrictDecimal,
 		FloatIBM:             bhv.FloatIBM,
 		DisplayAlwaysString:  bhv.DisplayString,
+		StrictOverpunch:      bhv.StrictOverpunch,
 		OnFieldErrorNull:     bhv.OnFieldErrorNull,
 		OnShort:              bhv.OnShort,
 		SegmentField:         bhv.SegmentField,

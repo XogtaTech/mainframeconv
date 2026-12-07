@@ -221,6 +221,13 @@ func (p *FlatPlan) classify(c *flatCol) {
 		if c.ln > 18 {
 			return
 		}
+		// strict_sign_overpunch: the zoned kernel decodes leniently, so a
+		// strict zoned column stays generic and each cell goes through the
+		// record path's decodeInteger — the same gomainframe primitive canon
+		// calls, deciding what is rejected rather than a second copy of it.
+		if p.bhv.StrictOverpunch {
+			return
+		}
 		c.signLeading = n.SignLeading
 		c.kind = kZoned
 	case copybook.Packed:

@@ -1,0 +1,300 @@
+package convert
+
+import (
+	"bytes"
+	"encoding/csv"
+	"encoding/json"
+	"fmt"
+	"strings"
+	"testing"
+
+	"github.com/apache/arrow-go/v18/arrow/array"
+	"github.com/linkedin/goavro/v2"
+
+	"github.com/xogtatech/mainframeconv/config"
+)
+
+// strict_sign_overpunch must mean the same thing in every output format: the
+// same records accepted and rejected, the same error, and the same
+// on_record_error / on_field_error outcome. It used to be honoured only by the
+// canon-backed formats (csv, json, jsonl); Parquet (both paths) and Avro
+// decoded zoned fields leniently whatever was asked.
+
+const strictCopybook = `
+       01  REC.
+           05  ID    PIC 9(4).
+           05  U     PIC 9(3).
+           05  S     PIC S9(3).
+           05  L     PIC S9(3) SIGN LEADING.
+`
+
+const strictRecLen = 4 + 3 + 3 + 3
+
+// strictCases are the U/S/L bytes of each kind of record: what lenient decoding
+// reads them as, and whether strict decoding rejects them.
+var strictCases = []struct {
+	name    string
+	u, s, l string // hex
+	strict  bool   // rejected under strict_sign_overpunch
+}{
+	{"clean", "F1F2F3", "F4F5C6", "D7F8F9", false},
+	{"unsigned-positive-overpunch", "F1F2C3", "F4F5C6", "C7F8F9", true},
+	{"unsigned-negative-overpunch", "F1F2D3", "F4F5F6", "F7F8F9", true},
+	{"unsigned-brace", "F1F2C0", "F4F5F6", "F7F8F9", true}, // '{' on an unsigned field
+	{"signed-zone-on-digit", "F1F2F3", "C4F5D6", "F7F8F9", true},
+	{"leading-zone-on-digit", "F1F2F3", "F4F5F6", "D7C8F9", true},
+	{"signed-ambiguous-sign-A", "F1F2F3", "F4F5A6", "F7F8F9", false}, // any sign zone is a sign
+	{"signed-ambiguous-sign-B", "F1F2F3", "F4F5B6", "E7F8F9", false},
+	{"space-in-unsigned", "40F2F3", "F4F5F6", "F7F8F9", true}, // zone 4, digit 0
+	{"digit-nibble", "F1FAF3", "F4F5F6", "F7F8F9", true},      // bad in both modes
+}
+
+func strictData(n int) []byte {
+	var b bytes.Buffer
+	for i := 0; i < n; i++ {
+		c := strictCases[i%len(strictCases)]
+		fmt.Fprintf(&b, "%s", hexBytes(fmt.Sprintf("F%dF%dF%dF%d", i/1000%10, i/100%10, i/10%10, i%10)+c.u+c.s+c.l))
+	}
+	return b.Bytes()
+}
+
+func hexBytes(h string) []byte {
+	out := make([]byte, len(h)/2)
+	for i := range out {
+		fmt.Sscanf(h[2*i:2*i+2], "%02X", &out[i])
+	}
+	return out
+}
+
+// strictOutput names one output path: a format, and for Parquet the path.
+type strictOutput struct {
+	name   string
+	format string
+	fast   bool
+}
+
+var strictOutputs = []strictOutput{
+	{"csv", "csv", false},
+	{"json", "json", false},
+	{"jsonl", "jsonl", false},
+	{"avro", "avro", false},
+	{"parquet-record", "parquet", false},
+	{"parquet-column", "parquet", true},
+}
+
+// runStrict converts data to one output and returns its rows as "id,u,s,l"
+// strings (null as "null"), the reported row count and the error.
+func runStrict(t *testing.T, o strictOutput, data []byte, mut func(*config.Config)) ([]string, int, error) {
+	t.Helper()
+	setBlockRows(t, 7) // several column-path blocks, some with a bad cell, some without
+	cfg := config.Default()
+	cfg.OutputFormat = o.format
+	cfg.RecordFormat = config.FormatFixed
+	cfg.FastPath = o.fast
+	cfg.FastPathBlockRows = testBlockRows
+	cfg.ParquetSkip = true
+	mut(&cfg)
+	s := &sink{}
+	stats, err := RunShardedWithConfig(strictCopybook, bytes.NewReader(data), s.open, 0, cfg)
+	rows := 0
+	for _, st := range stats {
+		rows += st.Rows
+	}
+	if err != nil {
+		return nil, rows, err
+	}
+	return strictRows(t, o.format, s.bufs[0].Bytes()), rows, nil
+}
+
+func strictRows(t *testing.T, format string, b []byte) []string {
+	t.Helper()
+	cols := []string{"id", "u", "s", "l"}
+	join := func(get func(string) string) string {
+		parts := make([]string, len(cols))
+		for i, c := range cols {
+			parts[i] = get(c)
+		}
+		return strings.Join(parts, ",")
+	}
+	var out []string
+	switch format {
+	case "csv":
+		recs, err := csv.NewReader(bytes.NewReader(b)).ReadAll()
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, r := range recs[1:] {
+			for i := range r {
+				if r[i] == "" {
+					r[i] = "null"
+				}
+			}
+			out = append(out, strings.Join(r, ","))
+		}
+	case "json", "jsonl":
+		var rows []map[string]any
+		if format == "json" {
+			if err := json.Unmarshal(b, &rows); err != nil {
+				t.Fatal(err)
+			}
+		} else {
+			for _, line := range strings.Split(strings.TrimSpace(string(b)), "\n") {
+				var m map[string]any
+				if err := json.Unmarshal([]byte(line), &m); err != nil {
+					t.Fatal(err)
+				}
+				rows = append(rows, m)
+			}
+		}
+		for _, m := range rows {
+			out = append(out, join(func(c string) string {
+				if m[c] == nil {
+					return "null"
+				}
+				return fmt.Sprint(m[c])
+			}))
+		}
+	case "avro":
+		r, err := goavro.NewOCFReader(bytes.NewReader(b))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for r.Scan() {
+			v, err := r.Read()
+			if err != nil {
+				t.Fatal(err)
+			}
+			m := v.(map[string]any)
+			out = append(out, join(func(c string) string {
+				if x := unionValue(m[c]); x != nil {
+					return fmt.Sprint(x)
+				}
+				return "null"
+			}))
+		}
+	case "parquet":
+		tbl := readTable(t, b)
+		idx := map[string]int{}
+		for i, f := range tbl.Schema().Fields() {
+			idx[f.Name] = i
+		}
+		tr := array.NewTableReader(tbl, 1<<20)
+		defer tr.Release()
+		for tr.Next() {
+			rec := tr.Record()
+			for i := 0; i < int(rec.NumRows()); i++ {
+				out = append(out, join(func(c string) string {
+					a := rec.Column(idx[c])
+					if a.IsNull(i) {
+						return "null"
+					}
+					return cellText(t, a, i)
+				}))
+			}
+		}
+	}
+	return out
+}
+
+// expectRows is what every format must produce: lenient values, with the
+// rejected records dropped (skip) or their failing field nulled (null).
+func expectRows(n int, strict bool, policy string) []string {
+	lenient := map[string]string{ // U,S,L as lenient decoding reads them
+		"clean":                       "123,456,-789",
+		"unsigned-positive-overpunch": "123,456,789",
+		"unsigned-negative-overpunch": "123,456,789",
+		"unsigned-brace":              "120,456,789",
+		"signed-zone-on-digit":        "123,-456,789",
+		"leading-zone-on-digit":       "123,456,-789",
+		"signed-ambiguous-sign-A":     "123,456,789",
+		"signed-ambiguous-sign-B":     "123,-456,789",
+		"space-in-unsigned":           "23,456,789",
+	}
+	// The field each rejected record fails on, under strict.
+	failing := map[string]int{
+		"unsigned-positive-overpunch": 0, "unsigned-negative-overpunch": 0, "unsigned-brace": 0,
+		"signed-zone-on-digit": 1, "leading-zone-on-digit": 2, "space-in-unsigned": 0, "digit-nibble": 0,
+	}
+	var out []string
+	for i := 0; i < n; i++ {
+		c := strictCases[i%len(strictCases)]
+		vals, ok := lenient[c.name]
+		bad := c.name == "digit-nibble" || (strict && c.strict)
+		if !bad {
+			out = append(out, fmt.Sprintf("%d,%s", i, vals))
+			continue
+		}
+		switch policy {
+		case "skip":
+			continue
+		case "null":
+			parts := strings.Split(vals, ",")
+			if !ok {
+				parts = []string{"", "456", "789"}
+			}
+			parts[failing[c.name]] = "null"
+			out = append(out, fmt.Sprintf("%d,%s", i, strings.Join(parts, ",")))
+		}
+	}
+	return out
+}
+
+func TestStrictOverpunchAgreesAcrossFormats(t *testing.T) {
+	const n = 40 // four of each kind
+	data := strictData(n)
+
+	for _, strict := range []bool{false, true} {
+		mode := map[bool]string{false: "lenient", true: "strict"}[strict]
+		set := func(c *config.Config) { c.StrictSignOverpunch = strict }
+
+		// Halt: every output fails on the same record with the same error.
+		var haltErr string
+		for _, o := range strictOutputs {
+			t.Run(mode+"/halt/"+o.name, func(t *testing.T) {
+				_, _, err := runStrict(t, o, data, set)
+				if err == nil {
+					t.Fatal("no error")
+				}
+				want := "writing record 10:" // the digit-nibble record, which no mode accepts
+				if strict {
+					want = `writing record 2: canon: field "U" (offset 4, 3 bytes): decode: unexpected sign overpunch (zone 0xC) on unsigned field`
+				}
+				if !strings.Contains(err.Error(), want) {
+					t.Fatalf("err = %v\nwant %s", err, want)
+				}
+				if strict {
+					if haltErr == "" {
+						haltErr = err.Error()
+					} else if err.Error() != haltErr {
+						t.Fatalf("err = %v\nother formats: %s", err, haltErr)
+					}
+				}
+			})
+		}
+
+		for _, policy := range []string{"skip", "null"} {
+			want := expectRows(n, strict, policy)
+			for _, o := range strictOutputs {
+				t.Run(mode+"/"+policy+"/"+o.name, func(t *testing.T) {
+					rows, count, err := runStrict(t, o, data, func(c *config.Config) {
+						set(c)
+						if policy == "skip" {
+							c.OnRecordError = "skip"
+						} else {
+							c.OnFieldError = "null"
+						}
+					})
+					if err != nil {
+						t.Fatal(err)
+					}
+					if count != len(want) {
+						t.Errorf("reported %d rows, want %d", count, len(want))
+					}
+					if strings.Join(rows, "|") != strings.Join(want, "|") {
+						t.Fatalf("rows\n%s\nwant\n%s", strings.Join(rows, "\n"), strings.Join(want, "\n"))
+					}
+				})
+			}
+		}
+	}
+}

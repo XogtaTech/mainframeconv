@@ -49,7 +49,7 @@ Legend: **yes** supported · **partial** partially supported · **no** missing �
 |---|---|---|
 | `floating_point_format` IEEE754 | default | yes |
 | `floating_point_format` IBM (HFP) | `-O floating_point_format=ibm` | yes |
-| `strict_sign_overpunch` | `-O strict_sign_overpunch=true` | partial — the text formats (csv, json, jsonl) and `-emit json` reject an overpunch sign on an unsigned DISPLAY field and a non-F zone on a digit; the Parquet and Avro writers do not read the option and decode such a field leniently |
+| `strict_sign_overpunch` | `-O strict_sign_overpunch=true` | yes — every output (csv, json, jsonl, avro, parquet on both the record and column paths, `-emit json`) rejects an overpunch sign on an unsigned DISPLAY field and a non-F zone on a digit, with the same error, and applies `on_record_error` / `on_field_error` to the reject the same way. The zone it expects is EBCDIC's `0xF`, so with `encoding=ascii` (digits `0x30`–`0x39`, zone `0x3`) every unsigned DISPLAY numeric is rejected |
 | `improved_null_detection` | `-O improved_null_detection=true` | yes — (low-values / all-spaces → null) |
 | `strict_integral_precision` (always decimal(n)) | `-O strict_integral_precision=true` | yes |
 | `display_pic_always_string` | `-O display_pic_always_string=true` | yes — DISPLAY numerics as digit strings, leading zeros kept |
@@ -152,7 +152,6 @@ rejected under `-O pedantic=true`.
 | `-O failed_output=keep` | extra — keep a failed run's valid partial output (default `delete`) |
 
 ## Summary
-`strict_sign_overpunch` is honoured by some output formats and not others.
 Everything above marked **no** is recognized and refused (or skipped with
 `-allow-unimplemented`): multiple copybooks, a custom record extractor, a
 custom code-page class, UTF-16 PIC N, `generate_seg_id_fields_cnt`,
