@@ -178,7 +178,11 @@ func encodeElemDirect(dst []byte, fe *fieldEnc, rec []byte, at int,
 		return appendString(dst, dec.String(cell)), nil
 
 	case kindInt, kindLong, kindDecimal:
-		v, err := decodeIntegerCell(n, cell)
+		cs := decode.EBCDIC
+		if dec.IsASCII() {
+			cs = decode.ASCII
+		}
+		v, err := decodeIntegerCell(n, cell, cs)
 		if err != nil {
 			if opt.OnFieldErrorNull {
 				return appendUnionIndex(dst, branchNull), nil
@@ -202,16 +206,16 @@ func encodeElemDirect(dst []byte, fe *fieldEnc, rec []byte, at int,
 
 // decodeIntegerCell mirrors parquetw.decodeInteger exactly, so the two writers
 // cannot disagree about signs, separate signs, endianness or scale-up.
-func decodeIntegerCell(n *copybook.Node, cell []byte) (*big.Int, error) {
+func decodeIntegerCell(n *copybook.Node, cell []byte, cs decode.Charset) (*big.Int, error) {
 	signed := n.Pic != nil && n.Pic.Signed
 	var v *big.Int
 	var err error
 	switch n.Usage {
 	case copybook.Display:
-		if signed && n.SignSeparate {
-			v, err = decode.DecodeZonedSeparate(cell, n.SignLeading)
+		if n.SignSeparate {
+			v, err = decode.DecodeZonedSeparateCharset(cell, n.SignLeading, false, cs)
 		} else {
-			v, err = decode.DecodeZoned(cell, signed, n.SignLeading)
+			v, err = decode.DecodeZonedCharset(cell, signed, n.SignLeading, false, cs)
 		}
 	case copybook.Packed:
 		// COMP-3U has no sign nibble: every nibble is a digit. DecodePacked

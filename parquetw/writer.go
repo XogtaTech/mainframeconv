@@ -665,9 +665,10 @@ func appendScalarStrict(b array.Builder, n *copybook.Node, cell []byte, dec *enc
 	}
 }
 
-// zonedCharset is the character set a strict zoned check expects, from the
-// decoder for the file's text: ASCII digits for an ASCII-family page, EBCDIC
-// otherwise. canon derives it the same way.
+// zonedCharset is the character set zoned bytes are written in, from the
+// decoder for the file's text: ASCII for an ASCII-family page, EBCDIC
+// otherwise. It picks the overpunch table, the SIGN SEPARATE '+'/'-' bytes and
+// the digits a strict check expects. canon derives it the same way.
 func zonedCharset(dec *encoding.Decoder) decode.Charset {
 	if dec.IsASCII() {
 		return decode.ASCII
@@ -682,22 +683,27 @@ func zonedCharset(dec *encoding.Decoder) decode.Charset {
 // two accept and reject exactly the same bytes, and a strict decode error
 // carries canon's wording — the field's name, offset and width — so a rejected
 // record reads the same whether it was written as Parquet, Avro, CSV or JSON.
-// Without strict nothing changes: DecodeZoned is the lenient decode under
-// either charset and its error is passed through as it always was.
+// Without strict the decode is the same lenient one canon makes for cs, and
+// its error is passed through as it always was.
 func decodeInteger(n *copybook.Node, cell []byte, strict bool, cs decode.Charset) (*big.Int, error) {
 	signed := n.Pic != nil && n.Pic.Signed
 	var v *big.Int
 	var err error
 	switch n.Usage {
 	case copybook.Display:
-		if signed && n.SignSeparate {
-			v, err = decode.DecodeZonedSeparate(cell, n.SignLeading)
+		// SIGN SEPARATE goes to the separate decoder whether or not the
+		// PICTURE says S, as in canon: the layout gives the field its sign
+		// byte either way, so the zoned decoder would read that byte as a digit.
+		if n.SignSeparate {
+			if v, err = decode.DecodeZonedSeparateCharset(cell, n.SignLeading, strict, cs); err != nil && strict {
+				return nil, canonFieldError(n, err)
+			}
 		} else if strict {
 			if v, err = decode.DecodeZonedCharset(cell, signed, n.SignLeading, true, cs); err != nil {
 				return nil, canonFieldError(n, err)
 			}
 		} else {
-			v, err = decode.DecodeZoned(cell, signed, n.SignLeading)
+			v, err = decode.DecodeZonedCharset(cell, signed, n.SignLeading, false, cs)
 		}
 	case copybook.Packed:
 		// COMP-3U has no sign nibble: every nibble is a digit. DecodePacked

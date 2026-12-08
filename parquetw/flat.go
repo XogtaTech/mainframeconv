@@ -16,6 +16,7 @@ import (
 	"github.com/apache/arrow-go/v18/parquet/compress"
 	"github.com/apache/arrow-go/v18/parquet/pqarrow"
 	"github.com/xogtatech/gomainframe/copybook"
+	"github.com/xogtatech/gomainframe/decode"
 	"github.com/xogtatech/gomainframe/encoding"
 )
 
@@ -83,6 +84,7 @@ type flatCol struct {
 
 	signed       bool
 	signLeading  bool
+	ascii        bool // zoned bytes are ASCII: the sign position reads the ASCII overpunch table
 	packedUnsign bool
 	littleEndian bool
 	unsigned8    bool // unsigned 8-byte binary: value is a uint64, not an int64
@@ -215,7 +217,10 @@ func (p *FlatPlan) classify(c *flatCol) {
 	c.signed = pic.Signed
 	switch n.Usage {
 	case copybook.Display:
-		if c.signed && n.SignSeparate {
+		// SIGN SEPARATE always has its sign byte in the cell (the layout
+		// counts it whether or not the PICTURE says S), so it is decoded by
+		// decodeInteger's separate-sign decoder, never by the zoned kernel.
+		if n.SignSeparate {
 			return
 		}
 		if c.ln > 18 {
@@ -229,6 +234,7 @@ func (p *FlatPlan) classify(c *flatCol) {
 			return
 		}
 		c.signLeading = n.SignLeading
+		c.ascii = p.dec.IsASCII()
 		c.kind = kZoned
 	case copybook.Packed:
 		if c.ln > 9 {
@@ -528,7 +534,11 @@ func (p *FlatPlan) numColumn(c *flatCol, buf []byte, n int, sc *Scratch) (arrow.
 	var bad bool
 	switch c.kind {
 	case kZoned:
-		bad = zonedKernel(buf, p.stride, c.off, c.ln, n, c.signed, c.signLeading, vals)
+		if c.ascii {
+			bad = zonedKernelASCII(buf, p.stride, c.off, c.ln, n, c.signed, c.signLeading, vals)
+		} else {
+			bad = zonedKernel(buf, p.stride, c.off, c.ln, n, c.signed, c.signLeading, vals)
+		}
 	case kPacked:
 		bad = packedKernel(buf, p.stride, c.off, c.ln, n, c.signed, c.packedUnsign, vals)
 	case kBinary:
@@ -587,6 +597,65 @@ func zonedKernel(buf []byte, stride, off, ln, n int, signed, lead bool, dst []in
 		}
 		if signed {
 			if z := cell[si] >> 4; z == 0x0D || z == 0x0B {
+				acc = -acc
+			}
+		}
+		dst[i] = acc
+	}
+	return badBits != 0
+}
+
+// asciiSignTab holds, for each byte of the ASCII overpunch table, 0x80 | digit,
+// with 0x40 set when the byte marks a negative value; a byte outside the table
+// is zero. It is read off decode.DecodeZonedCharset itself — a byte is in the
+// table exactly when strict ASCII accepts it as a signed field's sign — so the
+// kernel cannot drift from the primitive canon calls.
+var asciiSignTab = func() (t [256]uint8) {
+	for b := 0; b < 256; b++ {
+		raw := []byte{'1', byte(b)}
+		v, err := decode.DecodeZonedCharset(raw, true, false, true, decode.ASCII)
+		if err != nil {
+			continue
+		}
+		x := v.Int64()
+		var neg uint8
+		if x < 0 {
+			neg, x = 0x40, -x
+		}
+		t[b] = 0x80 | neg | uint8(x-10)
+	}
+	return t
+}()
+
+// zonedKernelASCII is zonedKernel for a field in an ASCII-family file, and
+// mirrors decode.DecodeZonedCharset with decode.ASCII: a sign-position byte in
+// the ASCII overpunch table gives its digit and (when signed) its sign; any
+// other byte is read as zonedKernel reads it.
+func zonedKernelASCII(buf []byte, stride, off, ln, n int, signed, lead bool, dst []int64) (bad bool) {
+	var badBits uint8
+	si := ln - 1
+	if lead {
+		si = 0
+	}
+	for i := 0; i < n; i++ {
+		base := i*stride + off
+		cell := buf[base : base+ln]
+		var acc int64
+		t := asciiSignTab[cell[si]]
+		for j, b := range cell {
+			d := b & 0x0F
+			if j == si && t != 0 {
+				d = t & 0x0F
+			}
+			badBits |= (d + 6) >> 4
+			acc = acc*10 + int64(d)
+		}
+		if signed {
+			if t != 0 {
+				if t&0x40 != 0 {
+					acc = -acc
+				}
+			} else if z := cell[si] >> 4; z == 0x0D || z == 0x0B {
 				acc = -acc
 			}
 		}
