@@ -9,7 +9,7 @@ Everything below is a dependency, not a derivation.
 
 | Module | Version | Licence | Used for |
 |---|---|---|---|
-| `github.com/xogtatech/gomainframe` | v1.1.0 | Apache-2.0 | copybook parsing, EBCDIC decode, record framing |
+| `github.com/xogtatech/gomainframe` | v1.2.0 | Apache-2.0 | copybook parsing, EBCDIC decode, record framing |
 | `github.com/apache/arrow-go/v18` | v18.0.0 | Apache-2.0 | Parquet writer |
 | `github.com/linkedin/goavro/v2` | v2.15.0 | Apache-2.0 | Avro object-container writer |
 | `github.com/aws/aws-sdk-go-v2` | v1.43.5 | Apache-2.0 | S3 sink |
