@@ -12,13 +12,16 @@ import (
 	"github.com/xogtatech/mainframeconv/parquetw"
 )
 
-// The 5M-record benchmark file and its copybook; the benchmarks skip when they
-// are absent. They exist to profile the column path on its own halves.
-const (
-	benchData = "/tmp/rivals5m/ebcdic/txn.dat"
-	benchCpy  = "/home/artio/Desktop/XogtaTech/artio-etl/bench/rivals5m/layouts/txn.cpy"
-	benchRows = 1 << 16
+// The 5M-record benchmark file and its copybook, named by
+// MAINFRAMECONV_BENCH_DATA and MAINFRAMECONV_BENCH_COPYBOOK (artio-etl's
+// bench/rivals5m generates both); the benchmarks skip when they are absent.
+// They exist to profile the column path on its own halves.
+var (
+	benchData = os.Getenv("MAINFRAMECONV_BENCH_DATA")
+	benchCpy  = os.Getenv("MAINFRAMECONV_BENCH_COPYBOOK")
 )
+
+const benchRows = 1 << 16
 
 func benchSetup(b *testing.B) (root *copybook.Node, cfg config.Config, buf []byte, recLen int) {
 	cb, err := os.ReadFile(benchCpy)
