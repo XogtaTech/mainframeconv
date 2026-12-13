@@ -28,6 +28,12 @@ behaviour deliberately.
 > mainframeconv adds the output writers on top. To decode mainframe data into
 > your *own* pipeline instead of a file, import gomainframe directly.
 
+**Status:** pre-1.0, no tagged releases — pin a commit and read the diff
+before moving. The exported Go packages (`convert`, `config`, `parquetw`,
+`avrow`, `storage`) are consumed by other XogtaTech modules by pseudo-version
+and changed compatibly. Security reports go to security@xogtatech.com
+([SECURITY.md](SECURITY.md)).
+
 ---
 
 ## Dependencies
@@ -46,13 +52,34 @@ A standalone Go package. Each direct dependency in `go.mod` does one job:
 | `github.com/golang/snappy` | Avro snappy codec | BSD-3-Clause |
 | `github.com/klauspost/compress` | Avro zstandard codec (`zstd`) | BSD-3-Clause, with some files under Apache-2.0 and MIT |
 
-Nothing else directly; `go list -m all` shows the transitive set (about 150
+Nothing else directly; `go list -m all` shows the transitive set (150
 modules, mostly the cloud SDKs). No JVM, no Spark, no cgo; `go build` produces a single static
 binary. CSV, JSON and JSONL are written with the standard library alone.
 
-The backend set matches [cloudcopy](../cloudcopy), which already moves this
-platform's data — the same providers, the same auth strategies, and GCS reached
-through its S3 interop API rather than a second SDK.
+**The cloud SDKs are only linked where a remote URL can be used.** Each storage
+backend registers itself when its package is imported (`storage/s3`,
+`storage/azure`, `storage/hdfs`, or `storage/all` for every one). The library
+packages a Go program embeds — `convert`, `config`, `parquetw`, `avrow` — import
+none of them, so a program that converts local files links no cloud SDK at all.
+The command links all three by default, and each can be left out with a build
+tag:
+
+| Build | Remote schemes | Binary (`go build`) | Stripped (`make build`) | Modules linked | Packages |
+| --- | --- | ---: | ---: | ---: | ---: |
+| default | `s3://` `gs://` `abfss://` `az://` `hdfs://` | 65.3 MB | 44.0 MB | 59 | 652 |
+| `-tags no_hdfs` | all but `hdfs://` | 61.0 MB | | 51 | 598 |
+| `-tags no_azure` | all but Azure | 60.5 MB | | 50 | 579 |
+| `-tags no_s3` | all but `s3://` and `gs://` | 54.5 MB | | 40 | 553 |
+| `-tags nocloud` | none — local files and stdio | 43.3 MB | 28.8 MB | 22 | 422 |
+
+Measured on darwin/arm64 with go1.26.11. `go install
+github.com/xogtatech/mainframeconv/cmd/mainframeconv@main` gives the default
+build; add `-tags nocloud` to it, or `make build TAGS=nocloud`, for the slim
+one. A URL whose backend a build left out is refused with an error that names
+the tag. `ci/check.sh` builds every variant and fails if `nocloud` links a
+cloud SDK.
+
+GCS is reached through its S3 interop API rather than a second SDK.
 
 The package assumes no surrounding platform: no catalog, orchestrator or key
 manager is required, and none is referenced. It reads a file, a stream, or an
@@ -101,7 +128,9 @@ go mod tidy                   # resolves gomainframe, arrow-go, goavro and the s
 go build ./cmd/mainframeconv  # or: make build   (static, versioned binary)
 ```
 
-Requires Go 1.26.11 or later (go.mod; the patched standard library). The result is a single static binary with no runtime
+Requires Go 1.26.8 or later — the floor gomainframe v1.2.0 sets. Builds inside
+this repository use go1.26.12 (the `toolchain` line in go.mod), so the standard
+library carries the current patches. The result is a single static binary with no runtime
 dependencies. Prebuilt cross-platform archives: see [releases](#building--cross-platform-releases).
 
 ### Behind a module proxy
@@ -508,24 +537,15 @@ reader assumes is how a guarantee turns back into a habit.
 
 ## Testing & validation
 
-Correctness rests on an independent, hand-computed oracle — not on matching any
-other engine. The numeric decoders, copybook layout math, edited/sign handling,
-and a full sample-file decode are all covered.
+Correctness of the decoding rests on gomainframe's independent, hand-computed
+oracle (its `internal/conformance` harness and fixture corpus), not on matching
+another engine. This repository tests what it adds: the writers, the
+sharded, ranged and parted conversions, the storage backends and the CLI.
 
 ```bash
-make test           # fast offline suite (decoders, copybook, config, reader, conformance)
-make test-all       # full suite (needs Arrow)
-go test ./copybook -run x -fuzz FuzzParse   # fuzz the parser/layout
-```
-
-The bundled `examples/customer.dat` is a real CP037 EBCDIC file; decoding it
-yields:
-
-```
-CUST_ID  CUST_NAME     BALANCE  TXN  STATUS
-     42  ACME TOOLS    1234.56   12  A
-      7  BETA CORP      -98.70  300  B
-  99999  Z                0.00    0  C
+make test           # go test ./...
+make test-all       # go test -race ./...
+ci/check.sh         # gofmt, vet, build (every backend tag), race tests
 ```
 
 See [HARNESS.md](HARNESS.md) for the conformance harness design.
@@ -543,19 +563,18 @@ See [HARNESS.md](HARNESS.md) for the conformance harness design.
 ## Project layout
 
 ```
-copybook/   lexer, parser, PIC parsing (incl. edited), offset/length + SYNC layout
-decode/     zoned / packed / binary / IEEE+IBM-HFP float / edited decoders (stdlib only)
-encoding/   EBCDIC single-byte code pages + DBCS (SI/SO) engine
-reader/     fixed / RDW / BDW record splitting, bounded allocation
-canon/      arrow-free source-of-truth decode (drives conformance)
-parquetw/   copybook AST → Arrow schema, record-batch writer (flat/nest/multiseg)
-index/      one-pass record-offset index + shard planning
 convert/    orchestration + options (single, sharded, ranged, parted)
 config/     option map → typed config, honest gating
-conformance/ oracle harness
-tools/      ucm2go.py code-page generator, fixture/oracle scripts
-cmd/mainframeconv/  CLI
+parquetw/   copybook AST → Arrow schema, record-batch writer (flat/nest/multiseg)
+avrow/      Avro Object Container File writer
+index/      one-pass record-offset index + shard planning
+storage/    local and stdio, plus s3/, azure/, hdfs/ backends registered by import
+cmd/mainframeconv/  CLI (backend_*.go: the build-tagged backends)
+ci/         check.sh, the gate CI runs
 ```
+
+Copybook parsing, EBCDIC/DBCS code pages, the numeric decoders and record
+framing are in [gomainframe](https://github.com/xogtatech/gomainframe).
 
 See [ARCHITECTURE.md](ARCHITECTURE.md) for the design and decision records,
 [ROADMAP.md](ROADMAP.md) for what's next, and [BACKLOG.md](BACKLOG.md) for the
