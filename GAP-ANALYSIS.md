@@ -78,7 +78,7 @@ non-goal, not a gap.
 
 | Capability | mainframeconv | Note |
 |---|---|---|
-| Core EBCDIC code pages | yes | cp037, cp273, cp277, cp278, cp280, cp284, cp285, cp297, cp500, cp871, cp1047, cp1140–cp1149 built in — the full Latin-1 national + euro family (US, German, Danish/Norwegian, Finnish/Swedish, Italian, Spanish, UK, French, Icelandic, International). Verified against Compart via an invariant gate. Double-byte Japanese/Korean/Chinese (cp930/939/875…) still open. Others via Register. |
+| Core EBCDIC code pages | yes | cp037, cp273, cp277, cp278, cp280, cp284, cp285, cp297, cp500, cp871, cp1047, cp1140–cp1149 built in — the full Latin-1 national + euro family (US, German, Danish/Norwegian, Finnish/Swedish, Italian, Spanish, UK, French, Icelandic, International). Generated from ICU `.ucm` mapping files (in gomainframe). Double-byte Japanese/Korean/Chinese (cp930/939/875…) still open. Others via Register. |
 | Custom code page / translation table | no | |
 | Per-field code page override (`field_code_page`) | no | |
 | ASCII / improved EBCDIC→ASCII | no | |

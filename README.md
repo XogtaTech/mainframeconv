@@ -128,7 +128,7 @@ go mod tidy                   # resolves gomainframe, arrow-go, goavro and the s
 go build ./cmd/mainframeconv  # or: make build   (static, versioned binary)
 ```
 
-Requires Go 1.26.8 or later — the floor gomainframe v1.2.0 sets. Builds inside
+Requires Go 1.26.8 or later (the `go` line in go.mod). Builds inside
 this repository use go1.26.12 (the `toolchain` line in go.mod), so the standard
 library carries the current patches. The result is a single static binary with no runtime
 dependencies. Prebuilt cross-platform archives: see [releases](#building--cross-platform-releases).
