@@ -49,6 +49,19 @@ for m in $modules; do
 	)
 done
 
+# The command's backends sit behind build tags (cmd/mainframeconv/backend_*.go).
+# Each slim build must still compile and vet, and the one with no cloud backend
+# must link none of their SDKs.
+for tags in nocloud no_s3 no_azure no_hdfs; do
+	echo "== cmd/mainframeconv -tags $tags"
+	go vet -tags "$tags" ./cmd/mainframeconv
+	go build -tags "$tags" -o "$(mktemp -d)/" ./cmd/mainframeconv
+done
+if go list -tags nocloud -deps ./cmd/mainframeconv | grep -E 'aws-sdk-go|azure-sdk-for-go|colinmarc/hdfs|gokrb5'; then
+	echo "-tags nocloud still links a cloud SDK (above)" >&2
+	exit 1
+fi
+
 cat <<'GAPS'
 
 == passed. what this gate does not cover:

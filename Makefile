@@ -15,6 +15,9 @@ BINDIR  := dist/bin
 VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
 LDFLAGS := -s -w -X main.version=$(VERSION)
 GOFLAGS := -trimpath
+# TAGS leaves remote backends out of the binary: nocloud (local files only),
+# or any of no_s3, no_azure, no_hdfs. Empty links them all.
+TAGS    ?=
 
 # Release matrix. PowerPC exists only on Linux and AIX in Go: modern IBM POWER
 # Linux is ppc64le (little-endian), ppc64 is big-endian; AIX is a distinct OS
@@ -37,7 +40,7 @@ PLATFORMS ?= \
 
 ## build: static binary for the host platform
 build:
-	CGO_ENABLED=0 go build $(GOFLAGS) -ldflags '$(LDFLAGS)' -o $(BINARY) $(PKG)
+	CGO_ENABLED=0 go build $(GOFLAGS) -tags '$(TAGS)' -ldflags '$(LDFLAGS)' -o $(BINARY) $(PKG)
 
 ## build-all: a binary for every platform in PLATFORMS, unpackaged, in dist/bin/
 # Plain executables rather than the archives `release` builds, for when you want

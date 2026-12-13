@@ -25,8 +25,9 @@
 //	import _ "github.com/xogtatech/mainframeconv/storage/azure" // abfss://, abfs://, az://, azblob://
 //	import _ "github.com/xogtatech/mainframeconv/storage/hdfs"  // hdfs://
 //
-// The mainframeconv command imports storage/all. A URL whose backend is not
-// linked is refused with an error naming the package to import.
+// The mainframeconv command links all three by default; -tags nocloud, no_s3,
+// no_azure or no_hdfs leaves them out (cmd/mainframeconv/backend_*.go). A URL
+// whose backend is not linked is refused with an error naming the package.
 //
 // The backend set and the URL forms follow cloudcopy, which already moves this
 // platform's data: the same providers, the same auth strategies, and GCS
@@ -185,7 +186,9 @@ func unsupported(ref string) error {
 	s := Scheme(ref)
 	if pkg, known := backendPackage[s]; known {
 		return fmt.Errorf("storage: %q uses scheme %q, whose backend is not linked into this program "+
-			"(a Go program imports github.com/xogtatech/mainframeconv/%s, or storage/all, to add it)", ref, s, pkg)
+			"(the mainframeconv command links it unless built with -tags nocloud or no_%s; "+
+			"a Go program imports github.com/xogtatech/mainframeconv/%s, or storage/all, to add it)",
+			ref, s, strings.TrimPrefix(pkg, "storage/"), pkg)
 	}
 	return fmt.Errorf("storage: %q uses scheme %q, which this build does not support (known: %s)",
 		ref, s, strings.Join(Supported, ", "))
