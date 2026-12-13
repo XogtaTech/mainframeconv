@@ -2,7 +2,7 @@
 # ci/check.sh is the gate; this workflow runs it.
 #
 # Siblings: none checked out. go.mod has no replace directive; it requires
-# github.com/xogtatech/gomainframe v1.1.0, a tagged release of a public
+# github.com/xogtatech/gomainframe v1.3.0, a tagged release of a public
 # repository, which the module proxy serves and go.sum pins.
 
 name: ci
@@ -28,8 +28,12 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        # The newest Go 1.26 patch release, not the go.mod `go` line (the
+        # 1.26.0 floor dependents inherit), so the gate builds and tests
+        # with every standard-library fix.
         with:
-          go-version-file: go.mod
+          go-version: "1.26.x"
+          check-latest: true
           cache-dependency-path: go.sum
 
       - name: ci/check.sh
