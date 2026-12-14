@@ -116,6 +116,7 @@ Released under the **Apache License 2.0**. See `LICENSE` and `NOTICE`.
 - **[User Guide](USERGUIDE.md)** — start here if you have an EBCDIC file and a copybook
 - [Install](#install) · [Quick start](#quick-start)
 - Guides: [CLI](#guide-the-cli) · [Go library](#guide-the-go-library) · [Cookbook](#guide-cookbook)
+- [Writing mainframe files (`-to-ebcdic`)](#writing-mainframe-files--to-ebcdic)
 - Reference: [What it decodes](#what-it-decodes) · [Output formats](#output-formats) · [Parquet types](#parquet-type-mapping) · [Record formats](#record-formats) · [Options](#option-reference)
 - [Building & releases](#building--cross-platform-releases) · [Code pages](#adding-code-pages) · [Testing](#testing--validation) · [Security](#security--file-permissions) · [Project layout](#project-layout)
 
@@ -414,6 +415,62 @@ mapping, segment handling, per-field code pages, framing adjustments, …) is
 documented in [PARAMETERS.md](PARAMETERS.md).
 
 ---
+
+## Writing mainframe files (`-to-ebcdic`)
+
+The other direction: rows in CSV, JSON, JSONL, Parquet or Avro, plus the
+copybook (or a DB2 LOAD card), written out as the EBCDIC data file a program
+reading that copybook expects. Legacy applications that take mainframe files
+as input can then be fed from ordinary data.
+
+```bash
+mainframeconv -to-ebcdic -copybook cust.cpy -data cust.csv -out CUST.DAT
+mainframeconv -to-ebcdic -copybook cust.cpy -data cust.parquet -out CUST.DAT \
+    -format rdw -codepage cp1140 -report cust.report.json
+```
+
+- **Columns** are matched to copybook fields by the names the forward
+  direction writes (lower case, `-` as `_`; matching ignores case and treats
+  `-` and `_` alike), so a file mainframeconv produced converts back. Groups
+  are nested objects (Parquet structs, Avro records, JSON objects, or a JSON
+  object in a CSV cell); `OCCURS` tables are lists. An `OCCURS DEPENDING ON`
+  counter is set from the list's length.
+- **Input format** comes from the `-data` extension (`.csv`, `.json`,
+  `.jsonl`/`.ndjson`, `.parquet`/`.pq`, `.avro`), or `-input-format`.
+- **Output layout** uses the reading flags: `-codepage`, `-format fixed|rdw|bdw`,
+  `-reclen`, and the `-O` framing options (`is_rdw_big_endian`,
+  `rdw_adjustment`, `record_length_field`, ...), so a file written with a set
+  of options reads back with the same set. `-block-size` bounds VB blocks
+  (default 32,760).
+- **Strict by default.** A value with more digits than its PICTURE, a negative
+  value in an unsigned field, extra decimal places, text longer than its
+  field, a character the code page lacks, or a missing value stops the run
+  with the record number and field name, and no partial output is left
+  behind. Each has an opt-in: `-rounding half-up|half-even|truncate`,
+  `-text-overflow truncate`, `-unmappable substitute`,
+  `-on-missing default|spaces|low-values`. `COMP`/`BINARY` fields follow
+  `TRUNC(STD)` unless `-trunc-bin`; `COMP-5` always has its full binary range.
+- **Signs and fill**: `-positive-sign C|F`, `-unsigned-sign F|C` (IBM's C/D/F
+  by default), `-filler spaces|low-values` for FILLER and padding.
+  `-redefine BASE=MEMBER` picks the `REDEFINES` member to write; otherwise it
+  is the longest one the row has a value for. `-reject-unknown` refuses
+  input columns that name no field.
+- **Report**: after a successful run the record count and the sum of every
+  numeric field are printed to stderr, read back from the bytes written (so
+  they reflect any rounding the options allowed); `-report path` also writes
+  them as JSON.
+
+What is tested (`convert/reverse_test.go`): a file with text, zoned, packed,
+binary, floating-point, `SIGN SEPARATE`, group and `OCCURS` fields, converted
+to each of the five formats and back, comes back byte for byte, with and
+without text trimming, and with the expected sums. The field encoders and
+their round-trip proof against every gomainframe fixture live in gomainframe
+(see its README, "Writing mainframe files"). Nothing has been tested against a
+specific program or product that reads mainframe files: check the output with
+the program that will consume it before relying on it.
+
+Not written: report-edited PICTUREs and spanned (VS/VBS) records.
+`file_start_offset`/`file_end_offset` are refused.
 
 ## Output formats
 
