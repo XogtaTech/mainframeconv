@@ -28,8 +28,9 @@ behaviour deliberately.
 > mainframeconv adds the output writers on top. To decode mainframe data into
 > your *own* pipeline instead of a file, import gomainframe directly.
 
-**Status:** pre-1.0, no tagged releases — pin a commit and read the diff
-before moving. The exported Go packages (`convert`, `config`, `parquetw`,
+**Status:** the latest release is v1.2.0
+(`go install github.com/xogtatech/mainframeconv/cmd/mainframeconv@v1.2.0`);
+read CHANGELOG.md before moving between releases. The exported Go packages (`convert`, `config`, `parquetw`,
 `avrow`, `storage`) are consumed by other XogtaTech modules by pseudo-version
 and changed compatibly. Security reports go to security@xogtatech.com
 ([SECURITY.md](SECURITY.md)).

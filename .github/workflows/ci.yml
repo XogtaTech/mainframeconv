@@ -3,9 +3,8 @@
 #
 # Siblings: none checked out. go.mod has no replace directive; it requires
 # github.com/xogtatech/gomainframe from the public repository, which the
-# module proxy serves and go.sum pins. On the ebcdic-write branch that is a
-# pseudo-version of gomainframe's unreleased encoder; it moves to the tag once
-# gomainframe is released.
+# module proxy serves and go.sum pins (v1.4.0, the first release with the
+# encoder).
 
 name: ci
 

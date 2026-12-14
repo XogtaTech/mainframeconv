@@ -1,9 +1,9 @@
 # Changelog
 
-mainframeconv has no tagged releases yet (see README, "Status"); this file
-records changes from here on.
+This file starts at v1.2.0; earlier releases (v1.1.0, v1.1.1) are described
+in their GitHub release notes.
 
-## Unreleased
+## v1.2.0 — 2026-12-14
 
 ### Fix: OCCURS DEPENDING ON in Avro, CSV, JSON and JSONL
 
