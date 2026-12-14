@@ -1,6 +1,7 @@
 // Command mainframeconv reads an EBCDIC mainframe data file — described by a
 // COBOL copybook or a DB2 UNLOAD LOAD card — and writes it in the output format
-// you ask for: Parquet, Avro, CSV, JSON or JSONL.
+// you ask for: Parquet, Avro, CSV, JSON or JSONL. With -to-ebcdic it runs the
+// other way, writing the mainframe file from those formats (see toebcdic.go).
 //
 //	mainframeconv -copybook cust.cpy -data cust.dat -out cust.parquet
 //	mainframeconv -copybook cust.cpy -data cust.dat -out cust.avro -output-format avro
@@ -170,7 +171,7 @@ func main() {
 	// .csv — bytes that open as a screenful of binary. Take the extension as
 	// the format when nothing else says otherwise, and refuse the combination
 	// outright when it contradicts an explicit choice.
-	if ext, ok := formatFromPath(*outPath); ok {
+	if ext, ok := formatFromPath(*outPath); ok && !*toEBCDIC {
 		explicit := explicitOutputFormat(opts)
 		switch {
 		case !explicit:
@@ -207,6 +208,24 @@ func main() {
 	cfg, err := config.FromOptions(merged)
 	if err != nil {
 		fatal(err)
+	}
+
+	// Reverse mode: rows in, mainframe file out.
+	if *toEBCDIC {
+		schemaPath, isLoadcard := *copybookPath, false
+		if *loadcardPath != "" {
+			schemaPath, isLoadcard = *loadcardPath, true
+		}
+		n, err := runToEBCDIC(schemaPath, isLoadcard, *dataPath, *outPath, cfg)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "to-ebcdic failed after %d records: %v\n", n, err)
+			os.Exit(1)
+		}
+		if *outPath != "-" {
+			fmt.Printf("wrote %d records to %s\n", n, *outPath)
+		}
+		stats.finished(int(n))
+		return
 	}
 
 	// DB2 UNLOAD (LOAD-card schema source) short-circuits the copybook paths.
