@@ -165,3 +165,5 @@ world-readable output. Output **directories** (parted/sharded modes) are created
 `0750` (owner rwx, group r-x) and output **files** are created `0640` (owner rw,
 group r) — group can read results, "other" has no access. Existing files are
 chmod-ed to `0640` on overwrite rather than keeping looser permissions.
+On Windows there are no mode bits: an output takes the ACL of the directory it
+is written to, so write into one that only the service account can read.

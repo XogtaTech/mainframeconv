@@ -554,6 +554,8 @@ See [HARNESS.md](HARNESS.md) for the conformance harness design.
 
 - Output directories are created `0750`, output files `0640` — group-readable,
   never world-readable (sensitive extracts should not be exposed to `other`).
+  On Windows there are no mode bits: an output takes the ACL of the directory
+  it is written to, so write into one that only the service account can read.
 - Record allocations are bounded before they happen: a corrupt length prefix or
   `OCCURS DEPENDING ON` counter can't force a huge allocation (256 MiB per-record
   cap unless `maximum_record_length` is set).
