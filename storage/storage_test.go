@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 )
 
@@ -93,7 +94,9 @@ func TestLocalRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if perm := fi.Mode().Perm(); perm != 0o640 {
+	// Windows has no mode bits (an output takes its directory's ACL), so the
+	// mode is checked where it means something.
+	if perm := fi.Mode().Perm(); runtime.GOOS != "windows" && perm != 0o640 {
 		t.Errorf("output mode = %o, want 640", perm)
 	}
 
