@@ -402,6 +402,37 @@ func emitJSON(copybookPath, dataPath string, cfg config.Config) error {
 	if err != nil {
 		return err
 	}
+	rows, err := decodeJSONRows(string(cb), data, cfg)
+	if err != nil {
+		return err
+	}
+	enc := json.NewEncoder(os.Stdout)
+	enc.SetIndent("", "  ")
+	return enc.Encode(rows)
+}
+
+// decodeJSONRows decodes data for -emit json. file_start_offset and
+// file_end_offset window it as they window the Parquet path's input.
+func decodeJSONRows(copybookText string, data []byte, cfg config.Config) ([]map[string]any, error) {
+	if cfg.FileStartOffset > 0 || cfg.FileEndOffset > 0 {
+		start, end := cfg.FileStartOffset, len(data)-cfg.FileEndOffset
+		if start < 0 || end < start {
+			return nil, fmt.Errorf("file offsets [%d,%d] invalid for %d-byte input", cfg.FileStartOffset, cfg.FileEndOffset, len(data))
+		}
+		data = data[start:end]
+	}
+	return canon.DecodeFile(copybookText, data, jsonOptions(cfg))
+}
+
+// jsonOptions maps the -O options onto the library's decode options for
+// -emit json.
+//
+// The framing options must be here as well as the decode ones: this path
+// frames records itself, through canon, and an option left out is silently
+// discarded. rdw_adjustment, is_rdw_big_endian and record_start_offset were
+// accepted and ignored here while the Parquet path honoured them, so a file
+// that converted to Parquet failed with -emit json ("short RDW record").
+func jsonOptions(cfg config.Config) canon.Options {
 	format := "fixed"
 	switch cfg.RecordFormat {
 	case config.FormatRDW:
@@ -418,18 +449,33 @@ func emitJSON(copybookPath, dataPath string, cfg config.Config) error {
 			codePage = cfg.AsciiCharset
 		}
 	}
-	rows, err := canon.DecodeFile(string(cb), data, canon.Options{
-		CodePage:             codePage,
-		RecordFormat:         format,
-		RecordLength:         cfg.RecordLength,
+	return canon.Options{
+		CodePage:       codePage,
+		RecordFormat:   format,
+		RecordLength:   cfg.RecordLength,
+		CopybookFormat: cfg.CopybookFormat,
+		RecordName:     cfg.RecordName,
+
+		// Framing.
+		RDWBigEndian:          &cfg.IsRDWBigEndian,
+		BDWBigEndian:          &cfg.IsBDWBigEndian,
+		RDWAdjustment:         cfg.RDWAdjustment,
+		BDWAdjustment:         cfg.BDWAdjustment,
+		RDWPartOfRecordLength: &cfg.IsRDWPartOfRecordLength,
+		RecordStartOffset:     cfg.RecordStartOffset,
+		RecordEndOffset:       cfg.RecordEndOffset,
+		MinRecordLength:       cfg.MinimumRecordLength,
+		MaxRecordLength:       cfg.MaximumRecordLength,
+		IgnoreSpannedFlag:     cfg.IgnoreSpannedFlag,
+		RecordLengthField:     cfg.RecordLengthField,
+		RecordLengthMap:       cfg.RecordLengthMap,
+
 		TrimRight:            cfg.StringTrimming != config.TrimNone && cfg.StringTrimming != config.TrimKeepAll,
 		NullDetection:        cfg.ImprovedNullDetection,
 		StrictDecimal:        cfg.StrictIntegralPrecision,
 		FloatIBM:             cfg.FloatingPointIBM,
 		DisplayAlwaysString:  cfg.DisplayPicAlwaysString,
 		ODOUseMaxSize:        !cfg.VariableSizeOccurs,
-		RecordLengthField:    cfg.RecordLengthField,
-		RecordLengthMap:      cfg.RecordLengthMap,
 		StrictOverpunch:      cfg.StrictSignOverpunch,
 		FieldCodePages:       cfg.FieldCodePages,
 		SegmentField:         cfg.SegmentField,
@@ -448,13 +494,7 @@ func emitJSON(copybookPath, dataPath string, cfg config.Config) error {
 		OnFieldErrorNull:     cfg.OnFieldError == "null",
 		OnShort:              cfg.OnShort,
 		CorruptFields:        cfg.CorruptFields,
-	})
-	if err != nil {
-		return err
 	}
-	enc := json.NewEncoder(os.Stdout)
-	enc.SetIndent("", "  ")
-	return enc.Encode(rows)
 }
 
 func fatal(err error) {

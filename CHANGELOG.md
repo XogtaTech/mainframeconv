@@ -19,6 +19,17 @@ records changes from here on.
   until gomainframe tags a release with the fix; the pin then moves to that
   tag.
 
+### Fix: `-emit json` honours the framing options
+
+- `-emit json` dropped every framing `-O` option: `is_rdw_big_endian`,
+  `is_bdw_big_endian`, `rdw_adjustment`, `bdw_adjustment`,
+  `is_rdw_part_of_record_length`, `record_start_offset`,
+  `record_end_offset`, `minimum_record_length`, `maximum_record_length`,
+  `ignore_spanned_flag`, `file_start_offset`, `file_end_offset`, and also
+  `copybook_format` and `record_name`. A file that converted to Parquet
+  failed as JSON (`reader: short RDW record`), or decoded its header bytes
+  as data. All of them now reach the decoder, as on the Parquet path.
+
 ### Writing mainframe files: `-to-ebcdic`
 
 - New reverse mode: `mainframeconv -to-ebcdic -copybook C -data ROWS -out FILE`
