@@ -5,6 +5,20 @@ records changes from here on.
 
 ## Unreleased
 
+### Fix: OCCURS DEPENDING ON in Avro, CSV, JSON and JSONL
+
+- A copybook with `OCCURS ... DEPENDING ON` converted to Parquet but failed
+  in every other output format with `canon: field "X" out of bounds`. Those
+  formats decode each record with gomainframe's `canon.DecodeOneRecord`,
+  which laid every ODO table out at its maximum size, so a shorter table put
+  each later field past the end of the record. Fixed in gomainframe; this
+  release requires that fix. Every format now reads the same rows, and a
+  counter above the table's maximum fails with `writing record N: canon: ODO
+  count C for "T" exceeds maximum M` in every format.
+- `go.mod` pins a gomainframe pseudo-version from its `odo-read` branch
+  until gomainframe tags a release with the fix; the pin then moves to that
+  tag.
+
 ### Writing mainframe files: `-to-ebcdic`
 
 - New reverse mode: `mainframeconv -to-ebcdic -copybook C -data ROWS -out FILE`
