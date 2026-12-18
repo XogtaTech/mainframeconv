@@ -34,81 +34,6 @@ and changed compatibly. Security reports go to security@xogtatech.com
 
 ---
 
-## Dependencies
-
-A standalone Go package. Each direct dependency in `go.mod` does one job:
-
-| Dependency | Purpose | Licence |
-| --- | --- | --- |
-| `github.com/xogtatech/gomainframe` | the decode engine — copybook parsing, EBCDIC/DBCS code pages, packed/zoned/binary/HFP/DECFLOAT numerics, DB2 UNLOAD schemas, record framing | Apache-2.0 |
-| `github.com/apache/arrow-go/v18` | Parquet writer | Apache-2.0 |
-| `github.com/linkedin/goavro/v2` | Avro Object Container File writer | Apache-2.0 |
-| `github.com/aws/aws-sdk-go-v2/*` | S3, S3-compatible stores, and GCS over its S3 interop API | Apache-2.0 |
-| `github.com/Azure/azure-sdk-for-go/sdk/*` | Azure Blob and ADLS Gen2 | MIT |
-| `github.com/colinmarc/hdfs/v2` | HDFS native protocol | MIT |
-| `github.com/jcmturner/gokrb5/v8` | Kerberos authentication for HDFS | Apache-2.0 |
-| `github.com/golang/snappy` | Avro snappy codec | BSD-3-Clause |
-| `github.com/klauspost/compress` | Avro zstandard codec (`zstd`) | BSD-3-Clause, with some files under Apache-2.0 and MIT |
-
-Nothing else directly; `go list -m all` shows the transitive set (150
-modules, mostly the cloud SDKs). No JVM, no Spark, no cgo; `go build` produces a single static
-binary. CSV, JSON and JSONL are written with the standard library alone.
-
-**The cloud SDKs are only linked where a remote URL can be used.** Each storage
-backend registers itself when its package is imported (`storage/s3`,
-`storage/azure`, `storage/hdfs`, or `storage/all` for every one). The library
-packages a Go program embeds — `convert`, `config`, `parquetw`, `avrow` — import
-none of them, so a program that converts local files links no cloud SDK at all.
-The command links all three by default, and each can be left out with a build
-tag:
-
-| Build | Remote schemes | Binary (`go build`) | Stripped (`make build`) | Modules linked | Packages |
-| --- | --- | ---: | ---: | ---: | ---: |
-| default | `s3://` `gs://` `abfss://` `az://` `hdfs://` | 65.3 MB | 44.0 MB | 59 | 652 |
-| `-tags no_hdfs` | all but `hdfs://` | 61.0 MB | | 51 | 598 |
-| `-tags no_azure` | all but Azure | 60.5 MB | | 50 | 579 |
-| `-tags no_s3` | all but `s3://` and `gs://` | 54.5 MB | | 40 | 553 |
-| `-tags nocloud` | none — local files and stdio | 43.3 MB | 28.8 MB | 22 | 422 |
-
-Measured on darwin/arm64 with go1.26.11. `go install
-github.com/xogtatech/mainframeconv/cmd/mainframeconv@main` gives the default
-build; add `-tags nocloud` to it, or `make build TAGS=nocloud`, for the slim
-one. A URL whose backend a build left out is refused with an error that names
-the tag. `ci/check.sh` builds every variant and fails if `nocloud` links a
-cloud SDK.
-
-GCS is reached through its S3 interop API rather than a second SDK.
-
-The package assumes no surrounding platform: no catalog, orchestrator or key
-manager is required, and none is referenced. It reads a file, a stream, or an
-object in a bucket, and writes one — and when every path is local, none of the
-storage code is reached and nothing is dialled.
-
-## Repository
-
-```
-Browse   https://github.com/xogtatech/mainframeconv
-Clone    https://github.com/xogtatech/mainframeconv.git
-Import   github.com/xogtatech/mainframeconv
-```
-
-The import path is lower-cased throughout, because Go module paths are
-case-sensitive and an upper-case element is escaped in the module cache.
-
-Consuming it from another Go module:
-
-```bash
-go get github.com/xogtatech/mainframeconv
-```
-
-## Provenance
-
-Copyright 2026 **Xogta Technologies Limited**.
-
-Released under the **Apache License 2.0**. See `LICENSE` and `NOTICE`.
-
----
-
 ## Contents
 
 - **[User Guide](USERGUIDE.md)** — start here if you have an EBCDIC file and a copybook
@@ -116,7 +41,7 @@ Released under the **Apache License 2.0**. See `LICENSE` and `NOTICE`.
 - Guides: [CLI](#guide-the-cli) · [Go library](#guide-the-go-library) · [Cookbook](#guide-cookbook)
 - [Writing mainframe files (`-to-ebcdic`)](#writing-mainframe-files--to-ebcdic)
 - Reference: [What it decodes](#what-it-decodes) · [Output formats](#output-formats) · [Parquet types](#parquet-type-mapping) · [Record formats](#record-formats) · [Options](#option-reference)
-- [Building & releases](#building--cross-platform-releases) · [Code pages](#adding-code-pages) · [Testing](#testing--validation) · [Security](#security--file-permissions) · [Project layout](#project-layout)
+- [Building & releases](#building--cross-platform-releases) · [Code pages](#adding-code-pages) · [Testing](#testing--validation) · [Security](#security--file-permissions) · [Project layout](#project-layout) · [Dependencies](#dependencies)
 
 ---
 
@@ -553,6 +478,81 @@ own writer as not recommended; `graphaelli/gorc` is archived). Supporting it
 would mean either an unvetted dependency or a cgo build, neither of which suits
 a single static binary. Parquet is the closest equivalent and is read by Hive,
 Spark, Impala and Trino.
+
+## Dependencies
+
+A standalone Go package. Each direct dependency in `go.mod` does one job:
+
+| Dependency | Purpose | Licence |
+| --- | --- | --- |
+| `github.com/xogtatech/gomainframe` | the decode engine — copybook parsing, EBCDIC/DBCS code pages, packed/zoned/binary/HFP/DECFLOAT numerics, DB2 UNLOAD schemas, record framing | Apache-2.0 |
+| `github.com/apache/arrow-go/v18` | Parquet writer | Apache-2.0 |
+| `github.com/linkedin/goavro/v2` | Avro Object Container File writer | Apache-2.0 |
+| `github.com/aws/aws-sdk-go-v2/*` | S3, S3-compatible stores, and GCS over its S3 interop API | Apache-2.0 |
+| `github.com/Azure/azure-sdk-for-go/sdk/*` | Azure Blob and ADLS Gen2 | MIT |
+| `github.com/colinmarc/hdfs/v2` | HDFS native protocol | MIT |
+| `github.com/jcmturner/gokrb5/v8` | Kerberos authentication for HDFS | Apache-2.0 |
+| `github.com/golang/snappy` | Avro snappy codec | BSD-3-Clause |
+| `github.com/klauspost/compress` | Avro zstandard codec (`zstd`) | BSD-3-Clause, with some files under Apache-2.0 and MIT |
+
+Nothing else directly; `go list -m all` shows the transitive set (150
+modules, mostly the cloud SDKs). No JVM, no Spark, no cgo; `go build` produces a single static
+binary. CSV, JSON and JSONL are written with the standard library alone.
+
+**The cloud SDKs are only linked where a remote URL can be used.** Each storage
+backend registers itself when its package is imported (`storage/s3`,
+`storage/azure`, `storage/hdfs`, or `storage/all` for every one). The library
+packages a Go program embeds — `convert`, `config`, `parquetw`, `avrow` — import
+none of them, so a program that converts local files links no cloud SDK at all.
+The command links all three by default, and each can be left out with a build
+tag:
+
+| Build | Remote schemes | Binary (`go build`) | Stripped (`make build`) | Modules linked | Packages |
+| --- | --- | ---: | ---: | ---: | ---: |
+| default | `s3://` `gs://` `abfss://` `az://` `hdfs://` | 65.3 MB | 44.0 MB | 59 | 652 |
+| `-tags no_hdfs` | all but `hdfs://` | 61.0 MB | | 51 | 598 |
+| `-tags no_azure` | all but Azure | 60.5 MB | | 50 | 579 |
+| `-tags no_s3` | all but `s3://` and `gs://` | 54.5 MB | | 40 | 553 |
+| `-tags nocloud` | none — local files and stdio | 43.3 MB | 28.8 MB | 22 | 422 |
+
+Measured on darwin/arm64 with go1.26.11. `go install
+github.com/xogtatech/mainframeconv/cmd/mainframeconv@main` gives the default
+build; add `-tags nocloud` to it, or `make build TAGS=nocloud`, for the slim
+one. A URL whose backend a build left out is refused with an error that names
+the tag. `ci/check.sh` builds every variant and fails if `nocloud` links a
+cloud SDK.
+
+GCS is reached through its S3 interop API rather than a second SDK.
+
+The package assumes no surrounding platform: no catalog, orchestrator or key
+manager is required, and none is referenced. It reads a file, a stream, or an
+object in a bucket, and writes one — and when every path is local, none of the
+storage code is reached and nothing is dialled.
+
+## Repository
+
+```
+Browse   https://github.com/xogtatech/mainframeconv
+Clone    https://github.com/xogtatech/mainframeconv.git
+Import   github.com/xogtatech/mainframeconv
+```
+
+The import path is lower-cased throughout, because Go module paths are
+case-sensitive and an upper-case element is escaped in the module cache.
+
+Consuming it from another Go module:
+
+```bash
+go get github.com/xogtatech/mainframeconv
+```
+
+## Provenance
+
+Copyright 2026 **Xogta Technologies Limited**.
+
+Released under the **Apache License 2.0**. See `LICENSE` and `NOTICE`.
+
+---
 
 ## Building & cross-platform releases
 
