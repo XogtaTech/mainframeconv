@@ -2,7 +2,9 @@
 
 A pure-Go CLI and library that reads mainframe EBCDIC data files — described by a
 COBOL copybook or a DB2 UNLOAD LOAD card — and writes them in the output format
-you ask for. A single static binary. No Spark, no JVM, no cgo; runs anywhere.
+you ask for, and writes EBCDIC back from CSV, JSON, JSONL, Parquet or Avro
+([`-to-ebcdic`](#writing-mainframe-files--to-ebcdic)). A single static binary. No
+Spark, no JVM, no cgo; runs anywhere.
 
 | Output format | Nested data (groups, OCCURS) | Notes |
 | --- | --- | --- |
@@ -16,11 +18,6 @@ CSV rows are flat, so a copybook containing a group item or an `OCCURS` array is
 than silently flattening structure into a cell that a downstream loader would
 read as an opaque string. Pass `-csv-flatten-nested` to accept that lossy
 behaviour deliberately.
-
-> **ORC is not supported.** Apache ORC's reference implementations are C++ and
-> Java; no production-quality pure-Go writer exists. Selecting it returns an
-> error that says so and points at Parquet — the closest equivalent, and read by
-> Hive, Spark, Impala and Trino alike.
 
 > **Built on [gomainframe](https://github.com/xogtatech/gomainframe).** The
 > decode engine — copybook parsing, EBCDIC/DBCS, every numeric format, DB2
@@ -167,6 +164,11 @@ That covers 90% of jobs. The rest of this README is task-oriented guides.
 ---
 
 ## Guide: the CLI
+
+> **ORC is not supported.** Apache ORC's reference implementations are C++ and
+> Java; no production-quality pure-Go writer exists. Selecting it returns an
+> error that says so and points at Parquet — the closest equivalent, and read by
+> Hive, Spark, Impala and Trino alike.
 
 ```bash
 mainframeconv -copybook C -data D -out O [flags]
