@@ -41,7 +41,7 @@ and changed compatibly. Security reports go to security@xogtatech.com
 - Guides: [CLI](#guide-the-cli) · [Go library](#guide-the-go-library) · [Cookbook](#guide-cookbook)
 - [Writing mainframe files (`-to-ebcdic`)](#writing-mainframe-files--to-ebcdic)
 - Reference: [What it decodes](#what-it-decodes) · [Output formats](#output-formats) · [Parquet types](#parquet-type-mapping) · [Record formats](#record-formats) · [Options](#option-reference)
-- [Building & releases](#building--cross-platform-releases) · [Code pages](#adding-code-pages) · [Testing](#testing--validation) · [Security](#security--file-permissions) · [Project layout](#project-layout) · [Dependencies](#dependencies)
+- [Supported platforms](#supported-platforms) · [Building & releases](#building--cross-platform-releases) · [Code pages](#adding-code-pages) · [Testing](#testing--validation) · [Security](#security--file-permissions) · [Project layout](#project-layout) · [Dependencies](#dependencies)
 
 ---
 
@@ -478,6 +478,40 @@ own writer as not recommended; `graphaelli/gorc` is archived). Supporting it
 would mean either an unvetted dependency or a cgo build, neither of which suits
 a single static binary. Parquet is the closest equivalent and is read by Hive,
 Spark, Impala and Trino.
+
+## Supported platforms
+
+mainframeconv runs anywhere Go builds a static binary; nothing on the reading
+side has to be installed. The Parquet it writes is for the engines of
+**Cloudera Base on premises 7.3.1 SP3 (build 7.3.1.500) or later**, the
+platform's on-premises floor, and is tested up to 7.3.5.0:
+
+| Component | 7.3.1 SP3 (7.3.1.500+) | 7.3.5.0 |
+| --- | --- | --- |
+| Hadoop | 3.1.1 | 3.4.2 |
+| Hive | 3.1.3000 | 3.1.3000 |
+| Spark 3 | 3.5.4 | 3.5.8 |
+| Impala | 4.4.0 | 4.5.0 |
+| Iceberg | 1.5.2 | 1.10.1 |
+| Parquet | 1.12.3 | 1.16.0 |
+| ORC | 1.8.3 | 2.0.3 |
+| Kafka | 3.4.1 | 3.9.2 |
+| ZooKeeper | 3.8.1 | 3.8.5 |
+
+Files are written with arrow-go's defaults: format version 2.6 in the footer,
+v1 data pages, Snappy unless `compression` says otherwise. Impala 4.4 and 4.5,
+Spark 3.5 and every Parquet 1.12 or later reader accept them. The `hdfs://`
+backend speaks the HDFS protocol of Hadoop 3.1 and later.
+
+The cluster side of the platform runs on JDK 17 and Python 3.11 only, as 7.3.1
+SP3 does; mainframeconv itself needs neither.
+
+**Not supported: CDP 7.1.9 (every service pack) and 7.3.1 before SP3.** CDP
+7.1.9 ships Impala 4.0, which refuses any Parquet file whose footer records
+format version 2 ("unsupported version. file version: 2"), and both ship
+Spark 3.4 or older. mainframeconv does not write down to them; upgrade the cluster to 7.3.1 SP3
+(7.3.1.500) or later. Nothing Cloudera has deprecated is supported either:
+Spark 2, RHEL 7.9, PostgreSQL below 14.
 
 ## Dependencies
 

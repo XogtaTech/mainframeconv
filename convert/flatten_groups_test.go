@@ -9,9 +9,6 @@ import (
 
 	"github.com/apache/arrow-go/v18/arrow"
 	"github.com/apache/arrow-go/v18/arrow/array"
-	"github.com/apache/arrow-go/v18/parquet"
-	"github.com/apache/arrow-go/v18/parquet/compress"
-	"github.com/apache/arrow-go/v18/parquet/file"
 
 	"github.com/xogtatech/mainframeconv/config"
 	"github.com/xogtatech/mainframeconv/parquetw"
@@ -86,56 +83,6 @@ func convertGroups(t *testing.T, mut func(*config.Config)) []byte {
 		t.Fatalf("converted %d records, want 2", n)
 	}
 	return out.Bytes()
-}
-
-// Every Parquet file this converter writes must be one the readers of
-// Cloudera CDP 7.1.9 accept: Impala 4.0 refuses a footer that says format
-// version 2 before it reads a page, and Hive 3.1 (Parquet 1.10) reads v1 data
-// pages. Snappy is what the CDP engines are configured for out of the box.
-// Both decode paths, with and without flattened groups.
-func TestAWrittenFileIsOneCDPReads(t *testing.T) {
-	for _, fast := range []bool{false, true} {
-		for _, flatten := range []bool{false, true} {
-			t.Run(fmt.Sprintf("fast=%v,flatten=%v", fast, flatten), func(t *testing.T) {
-				b := convertGroups(t, func(c *config.Config) {
-					c.FastPath, c.FlattenGroups = fast, flatten
-				})
-				r, err := file.NewParquetReader(bytes.NewReader(b))
-				if err != nil {
-					t.Fatal(err)
-				}
-				defer r.Close()
-				md := r.MetaData()
-				if v := md.Version(); v != parquet.V1_0 {
-					t.Errorf("footer format version %v; Impala 4.0 reads only 1.0", v)
-				}
-				for g := 0; g < r.NumRowGroups(); g++ {
-					rg := r.RowGroup(g)
-					for i := 0; i < md.Schema.NumColumns(); i++ {
-						cc, err := md.RowGroup(g).ColumnChunk(i)
-						if err != nil {
-							t.Fatal(err)
-						}
-						if cc.Compression() != compress.Codecs.Snappy {
-							t.Errorf("column %s is %v, want SNAPPY", md.Schema.Column(i).Path(), cc.Compression())
-						}
-						pr, err := rg.GetColumnPageReader(i)
-						if err != nil {
-							t.Fatal(err)
-						}
-						for pr.Next() {
-							if _, v2 := pr.Page().(*file.DataPageV2); v2 {
-								t.Errorf("column %s has a v2 data page", md.Schema.Column(i).Path())
-							}
-						}
-						if err := pr.Err(); err != nil {
-							t.Fatal(err)
-						}
-					}
-				}
-			})
-		}
-	}
 }
 
 func topNames(s *arrow.Schema) []string {
