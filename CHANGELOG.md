@@ -5,15 +5,17 @@ in their GitHub release notes.
 
 ## Unreleased
 
-### Parquet readable by Cloudera CDP 7.1.9
+### Platform floor: Cloudera Base on premises 7.3.1 SP3
 
-- Every Parquet file is written with format version 1.0 in its footer and v1
-  data pages, Snappy unless `compression` says otherwise. arrow-go's default
-  footer says version 2, and Impala 4.0 (the Impala of CDP 7.1.9) refuses
-  such a file outright ("unsupported version. file version: 2"). Version 1.0
-  is what parquet-mr writes, and every type the converter produces is
-  expressible in it. A test pins the footer version, the page version and the
-  codec on both decode paths.
+- The Parquet writer is back on arrow-go's defaults: format version 2.6 in
+  the footer and v1 data pages, Snappy unless `compression` says otherwise.
+  The footer 1.0 setting written for Impala 4.0 (CDP 7.1.9) and the test
+  that pinned it are gone. Impala 4.4 and later, Spark 3.5 and Parquet 1.12
+  readers accept these files.
+- README "Supported platforms": the floor is Cloudera Base on premises 7.3.1
+  SP3 (7.3.1.500) or later, tested up to 7.3.5.0. CDP 7.1.9 and 7.3.1 before
+  SP3 are not supported (Impala 4.0, Spark 3.4 or older); upgrade to 7.3.1
+  SP3.
 
 ### `flatten_groups`
 
