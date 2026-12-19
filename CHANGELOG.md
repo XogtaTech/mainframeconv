@@ -3,6 +3,33 @@
 This file starts at v1.2.0; earlier releases (v1.1.0, v1.1.1) are described
 in their GitHub release notes.
 
+## Unreleased
+
+### Parquet readable by Cloudera CDP 7.1.9
+
+- Every Parquet file is written with format version 1.0 in its footer and v1
+  data pages, Snappy unless `compression` says otherwise. arrow-go's default
+  footer says version 2, and Impala 4.0 (the Impala of CDP 7.1.9) refuses
+  such a file outright ("unsupported version. file version: 2"). Version 1.0
+  is what parquet-mr writes, and every type the converter produces is
+  expressible in it. A test pins the footer version, the page version and the
+  codec on both decode paths.
+
+### `flatten_groups`
+
+- New option, Parquet only: `-O flatten_groups=true` writes each leaf of a
+  group as a top-level column named by its path (`05 CUST-ADDR. 10 CITY`
+  becomes `cust_addr_city`) instead of the group as a struct. A group that
+  OCCURS stays a list of structs. A path that collides with a column the
+  copybook names at the top level takes the numeric suffix, not the
+  top-level column. `rename` and `drop` then name the columns as written.
+  Refused with `keep_original` and with non-Parquet output.
+- Library: `parquetw.Columns(root, bhv)` lists the data columns a file is
+  written with, under the names the writer gives them, for a caller whose
+  manifest or table schema has to agree with the file.
+  `parquetw.Behaviour.FlattenGroups` and `Behaviour.Rename`,
+  `config.Config.FlattenGroups`.
+
 ## v1.2.1 — 2026-12-19
 
 ### Changed

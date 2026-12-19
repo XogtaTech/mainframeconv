@@ -193,9 +193,7 @@ func isParquet(cfg config.Config) bool {
 
 func runWithRootSharded(root *copybook.Node, in io.Reader, open ShardOpener,
 	target int64, cfg config.Config) ([]ShardStat, int, error) {
-	copybook.ResolveFillers(root, cfg.DropGroupFillers, cfg.DropValueFillers)
-	applyRename(root, cfg.Rename)
-	applyDrop(root, cfg.Drop)
+	prepareTree(root, cfg)
 	if cfg.NestChildren {
 		if cfg.SegmentIdLevel0 == "" {
 			return nil, 0, fmt.Errorf("convert: nest_children requires segment_id_level0 (the root marker)")
@@ -214,6 +212,9 @@ func runWithRootSharded(root *copybook.Node, in io.Reader, open ShardOpener,
 	if !parquetOut {
 		if cfg.Transform != nil || len(cfg.AddColumns) > 0 || cfg.IcebergFieldIDs {
 			return nil, 0, fmt.Errorf("convert: Transform, AddColumns and IcebergFieldIDs apply to Parquet output only, not output_format=%s", cfg.OutputFormat)
+		}
+		if cfg.FlattenGroups {
+			return nil, 0, fmt.Errorf("convert: flatten_groups applies to Parquet output only, not output_format=%s", cfg.OutputFormat)
 		}
 		if target > 0 {
 			return nil, 0, fmt.Errorf("convert: rolling to a new output by size needs Parquet output, not output_format=%s", cfg.OutputFormat)
@@ -766,6 +767,25 @@ func applyDrop(root *copybook.Node, drop []string) {
 		}
 	}
 	walk(root)
+}
+
+// dropColumns is applyDrop for flatten_groups, where a column is named by its
+// path: each name is matched against the columns as the writer will name them,
+// and the item behind it is dropped. A group's leaves are dropped one by one;
+// a column that is a whole group (one that OCCURS) goes with all it holds.
+func dropColumns(root *copybook.Node, drop []string, bhv parquetw.Behaviour) {
+	if len(drop) == 0 {
+		return
+	}
+	wanted := make(map[string]bool, len(drop))
+	for _, name := range drop {
+		wanted[name] = true
+	}
+	for _, c := range parquetw.Columns(root, bhv) {
+		if wanted[c.Name] {
+			c.Node.Drop = true
+		}
+	}
 }
 
 // addedFor maps the config's constant columns onto the writer's shape.

@@ -115,6 +115,7 @@ effect.
 |---|---|---|
 | `output_format` | `-output-format` / `-O output_format=parquet\|avro\|csv\|json\|jsonl` | yes — `orc` is refused |
 | `csv_flatten_nested` | `-csv-flatten-nested` | yes — CSV otherwise refuses groups and OCCURS |
+| `flatten_groups` | `-O flatten_groups=true` | yes — Parquet only: each leaf of a group is a top-level column named by its path (`cust_addr_city`) instead of the group being a struct; a group that OCCURS stays a list; `rename` and `drop` then name the columns as written; not with `keep_original` |
 | `on_record_error` | `-O on_record_error=halt\|skip` | yes — skip is refused for Parquet unless `parquet_skip=true` |
 | `on_field_error` | `-O on_field_error=fail\|null` | yes |
 | `corrupt_fields` | `-O corrupt_fields=true` | yes — a `_corrupt_fields` column |
