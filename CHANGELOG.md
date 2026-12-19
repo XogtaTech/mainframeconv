@@ -3,7 +3,7 @@
 This file starts at v1.2.0; earlier releases (v1.1.0, v1.1.1) are described
 in their GitHub release notes.
 
-## Unreleased
+## v1.3.0 — 2026-12-19
 
 ### Platform floor: Cloudera Base on premises 7.3.1 SP3
 
