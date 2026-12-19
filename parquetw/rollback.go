@@ -41,7 +41,9 @@ func (w *Writer) dropPartialRow() error {
 	if w.pending == 0 {
 		return nil
 	}
-	good := rec.NewSlice(0, int64(w.pending))
+	slice := rec.NewSlice(0, int64(w.pending))
+	defer slice.Release()
+	good := w.flat.apply(slice)
 	defer good.Release()
 	out := good
 	if w.bhv.Transform != nil {

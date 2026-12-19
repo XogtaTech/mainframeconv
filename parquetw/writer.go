@@ -47,6 +47,17 @@ type Behaviour struct {
 	FieldCodePages       map[string]string // field_code_page: sanitized name -> code page
 	StrictOverpunch      bool              // strict_sign_overpunch: decode zoned fields as canon does with the option set
 
+	// FlattenGroups writes each leaf of a group as a top-level column named
+	// by its path (cust_addr_city) instead of the group as a struct; a group
+	// that OCCURS stays a list of structs. See flatten.go.
+	FlattenGroups bool
+
+	// Rename maps a written column name to the name it is written under. It
+	// is read only with FlattenGroups, where a name is a path rather than
+	// one copybook item's, so it applies to the written columns; otherwise
+	// the caller renames the items themselves.
+	Rename map[string]string
+
 	// IcebergFieldIDs writes Iceberg field IDs into the Parquet schema.
 	//
 	// Off by default because it is only correct when the destination table's
@@ -107,6 +118,7 @@ type Writer struct {
 	pendingParent   []byte
 	pendingChildren [][]byte
 	count           *countWriter
+	flat            *flattener // nil unless Behaviour.FlattenGroups
 }
 
 // countWriter counts bytes passing through to the underlying writer, so the
@@ -142,6 +154,11 @@ func (w *Writer) SetDBCS(md *encoding.MixedDecoder) { w.bhv.dbcs = md }
 // already have been run on root.
 func NewWriter(w io.Writer, root *copybook.Node, dec *encoding.Decoder, codec compress.Compression, batch int, bhv Behaviour) (*Writer, error) {
 	dataFields := BuildSchema(root, bhv.StrictDecimal, bhv.DisplayString).Fields()
+	if bhv.FlattenGroups && bhv.SchemaKeepOriginal {
+		// keep_original puts the whole record in one struct; flattening
+		// would take it straight back out.
+		return nil, fmt.Errorf("parquetw: flatten_groups can't be combined with keep_original")
+	}
 
 	// Nesting is its own output shape: parent data fields + a children column
 	// (native LIST<STRUCT> for homogeneous children, JSON string otherwise).
@@ -217,22 +234,16 @@ func NewWriter(w io.Writer, root *copybook.Node, dec *encoding.Decoder, codec co
 	}
 	// Last, so every column the file will actually contain is numbered —
 	// source, generated and constant alike — in the order they are written.
-	if bhv.IcebergFieldIDs {
-		if fields, err = stampFieldIDs(fields); err != nil {
-			return nil, err
-		}
-	}
-	if err := checkDecimals(fields); err != nil {
+	schema, written, flat, err := outputSchema(fields, bhv)
+	if err != nil {
 		return nil, err
 	}
-	schema := arrow.NewSchema(fields, nil)
 	cw := &countWriter{w: w}
-	opts := []parquet.WriterProperty{parquet.WithCompression(codec)}
+	var opts []parquet.WriterProperty
 	if strings.EqualFold(strings.TrimSpace(bhv.Dictionary), "off") {
 		opts = append(opts, parquet.WithDictionaryDefault(false))
 	}
-	props := parquet.NewWriterProperties(opts...)
-	fw, err := pqarrow.NewFileWriter(schema, cw, props, pqarrow.DefaultWriterProps())
+	fw, err := pqarrow.NewFileWriter(written, cw, writerProperties(codec, opts...), pqarrow.DefaultWriterProps())
 	if err != nil {
 		return nil, err
 	}
@@ -255,6 +266,7 @@ func NewWriter(w io.Writer, root *copybook.Node, dec *encoding.Decoder, codec co
 		root:         root,
 		added:        added,
 		fw:           fw,
+		flat:         flat,
 		count:        cw,
 		rb:           array.NewRecordBuilder(memory.NewGoAllocator(), schema),
 		dec:          dec,
@@ -442,7 +454,9 @@ func (w *Writer) flush() error {
 	if w.pending == 0 {
 		return nil
 	}
-	rec := w.rb.NewRecord()
+	decoded := w.rb.NewRecord()
+	defer decoded.Release()
+	rec := w.flat.apply(decoded)
 	defer rec.Release()
 	out := rec
 	if w.bhv.Transform != nil {

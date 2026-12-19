@@ -105,6 +105,7 @@ type Config struct {
 	OnShort                 string // error (default) | null | pad: short-record handling
 	OutputFormat            string // parquet (default) | avro | csv | json | jsonl
 	CSVFlattenNested        bool   // csv only: JSON-encode nested fields instead of failing
+	FlattenGroups           bool   // parquet: a group's leaves as top-level <group>_<leaf> columns, not a struct
 	RecordName              string // select one 01-level layout from a multi-record copybook
 	CopybookFormat          string // "" / auto | fixed | free
 	IgnoreSpannedFlag       bool   // disable VS/VBS spanned-record reassembly
@@ -265,7 +266,7 @@ var knownOptions = map[string]bool{
 	"on_record_error": true, "input_gzip": true,
 	"parquet_skip": true, "failed_output": true, "fast_path": true,
 	"fast_path_block_rows": true, "parquet_dictionary": true,
-	"on_field_error": true, "on_short": true, "output_format": true, "csv_flatten_nested": true, "record_name": true, "copybook_format": true, "ignore_spanned_flag": true, "nest_children": true, "segment_children": true, "corrupt_fields": true, "nest_mode": true,
+	"on_field_error": true, "on_short": true, "output_format": true, "csv_flatten_nested": true, "flatten_groups": true, "record_name": true, "copybook_format": true, "ignore_spanned_flag": true, "nest_children": true, "segment_children": true, "corrupt_fields": true, "nest_mode": true,
 }
 
 // FromOptions builds a Config from a key=value option map.
@@ -538,6 +539,8 @@ func (c *Config) apply(key, val string) error {
 		}
 	case "csv_flatten_nested":
 		c.CSVFlattenNested = parseBool(val, false)
+	case "flatten_groups":
+		c.FlattenGroups = parseBool(val, false)
 	case "record_name":
 		c.RecordName = strings.TrimSpace(val)
 	case "copybook_format":

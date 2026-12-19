@@ -54,7 +54,32 @@ func behaviourFor(cfg config.Config) parquetw.Behaviour {
 		NestMode:             cfg.NestMode,
 		FieldCodePages:       cfg.FieldCodePages,
 		StrictOverpunch:      cfg.StrictSignOverpunch,
+		FlattenGroups:        cfg.FlattenGroups,
+		Rename:               flatRename(cfg),
 	}
+}
+
+// flatRename is the rename map the writer applies to its written columns:
+// with flatten_groups a column's name is its path, which no single copybook
+// item carries, so the rename is matched against the column. Without it the
+// items themselves are renamed (applyRename) and the writer is given none.
+func flatRename(cfg config.Config) map[string]string {
+	if !cfg.FlattenGroups {
+		return nil
+	}
+	return cfg.Rename
+}
+
+// prepareTree resolves FILLERs and applies the renames and drops, as every
+// conversion does before building its writer.
+func prepareTree(root *copybook.Node, cfg config.Config) {
+	copybook.ResolveFillers(root, cfg.DropGroupFillers, cfg.DropValueFillers)
+	if cfg.FlattenGroups {
+		dropColumns(root, cfg.Drop, behaviourFor(cfg))
+		return
+	}
+	applyRename(root, cfg.Rename)
+	applyDrop(root, cfg.Drop)
 }
 
 // RunFilesParted converts a data file into a directory of size-bounded
@@ -72,9 +97,7 @@ func RunFilesParted(copybookPath, dataPath, outDir string, cfg config.Config, ta
 	if err != nil {
 		return 0, err
 	}
-	copybook.ResolveFillers(root, cfg.DropGroupFillers, cfg.DropValueFillers)
-	applyRename(root, cfg.Rename)
-	applyDrop(root, cfg.Drop)
+	prepareTree(root, cfg)
 	if cfg.NestChildren {
 		return 0, fmt.Errorf("convert: target_part_mb (parted output) is not supported with nest_children")
 	}

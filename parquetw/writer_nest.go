@@ -10,7 +10,6 @@ import (
 	"github.com/apache/arrow-go/v18/arrow"
 	"github.com/apache/arrow-go/v18/arrow/array"
 	"github.com/apache/arrow-go/v18/arrow/memory"
-	"github.com/apache/arrow-go/v18/parquet"
 	"github.com/apache/arrow-go/v18/parquet/compress"
 	"github.com/apache/arrow-go/v18/parquet/pqarrow"
 
@@ -88,19 +87,13 @@ func newNestWriter(w io.Writer, root *copybook.Node, dec *encoding.Decoder, code
 	for _, a := range added {
 		fields = append(fields, a.field)
 	}
-	if bhv.IcebergFieldIDs {
-		if fields, err = stampFieldIDs(fields); err != nil {
-			return nil, err
-		}
-	}
-	if err := checkDecimals(fields); err != nil {
+	schema, written, flat, err := outputSchema(fields, bhv)
+	if err != nil {
 		return nil, err
 	}
-	schema := arrow.NewSchema(fields, nil)
 
 	cw := &countWriter{w: w}
-	props := parquet.NewWriterProperties(parquet.WithCompression(codec))
-	fw, err := pqarrow.NewFileWriter(schema, cw, props, pqarrow.DefaultWriterProps())
+	fw, err := pqarrow.NewFileWriter(written, cw, writerProperties(codec), pqarrow.DefaultWriterProps())
 	if err != nil {
 		return nil, err
 	}
@@ -122,6 +115,7 @@ func newNestWriter(w io.Writer, root *copybook.Node, dec *encoding.Decoder, code
 		schema:      schema,
 		root:        root,
 		fw:          fw,
+		flat:        flat,
 		count:       cw,
 		rb:          array.NewRecordBuilder(memory.NewGoAllocator(), schema),
 		dec:         dec,

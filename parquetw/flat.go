@@ -752,17 +752,10 @@ type flatJob struct{ out, orig arrow.Record }
 // on a goroutine of their own, and row groups written as whole decoded blocks.
 func NewFlatWriter(w io.Writer, root *copybook.Node, dec *encoding.Decoder, codec compress.Compression,
 	batch int, bhv Behaviour) (*FlatWriter, error) {
-	fields := BuildSchema(root, bhv.StrictDecimal, bhv.DisplayString).Fields()
-	if bhv.IcebergFieldIDs {
-		var err error
-		if fields, err = stampFieldIDs(fields); err != nil {
-			return nil, err
-		}
-	}
-	if err := checkDecimals(fields); err != nil {
+	schema, written, flat, err := outputSchema(BuildSchema(root, bhv.StrictDecimal, bhv.DisplayString).Fields(), bhv)
+	if err != nil {
 		return nil, err
 	}
-	schema := arrow.NewSchema(fields, nil)
 
 	sink := newAsyncSink(w)
 	cw := &countWriter{w: sink}
@@ -784,16 +777,15 @@ func NewFlatWriter(w io.Writer, root *copybook.Node, dec *encoding.Decoder, code
 	// already handed to another writer and cleared: the same input produced
 	// files whose page statistics differed run to run, some of them wrong —
 	// which a reader that prunes by statistics turns into missing rows.
-	opts := []parquet.WriterProperty{parquet.WithCompression(codec), parquet.WithDictionaryDefault(false)}
+	opts := []parquet.WriterProperty{parquet.WithDictionaryDefault(false)}
 	if strings.EqualFold(strings.TrimSpace(bhv.Dictionary), "text") {
-		for _, f := range fields {
+		for _, f := range written.Fields() {
 			if f.Type.ID() == arrow.STRING {
 				opts = append(opts, parquet.WithDictionaryFor(f.Name, true))
 			}
 		}
 	}
-	props := parquet.NewWriterProperties(opts...)
-	fw, err := pqarrow.NewFileWriter(schema, cw, props, pqarrow.DefaultWriterProps())
+	fw, err := pqarrow.NewFileWriter(written, cw, writerProperties(codec, opts...), pqarrow.DefaultWriterProps())
 	if err != nil {
 		_ = sink.Close()
 		return nil, err
@@ -805,6 +797,7 @@ func NewFlatWriter(w io.Writer, root *copybook.Node, dec *encoding.Decoder, code
 		schema:   schema,
 		root:     root,
 		fw:       fw,
+		flat:     flat,
 		count:    cw,
 		rb:       array.NewRecordBuilder(memory.NewGoAllocator(), schema),
 		dec:      dec,
@@ -862,18 +855,26 @@ func (f *FlatWriter) WriteBatch(rec arrow.Record) error {
 		rec.Release()
 		return err
 	}
-	out := rec
+	// The written shape, before Transform: the stages name the columns as
+	// the file will. orig owns what out was made from, and is released
+	// once out has been encoded.
+	orig := rec
+	if f.flat != nil {
+		orig = f.flat.apply(rec)
+		rec.Release()
+	}
+	out := orig
 	if f.bhv.Transform != nil {
-		t, err := f.bhv.Transform(rec)
+		t, err := f.bhv.Transform(orig)
 		if err != nil {
-			rec.Release()
+			orig.Release()
 			return err
 		}
 		out = t
 	}
 	f.recordCount += out.NumRows()
 	f.inflight.Add(1)
-	f.enc <- flatJob{out: out, orig: rec}
+	f.enc <- flatJob{out: out, orig: orig}
 	return nil
 }
 
