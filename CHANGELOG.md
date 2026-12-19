@@ -3,6 +3,15 @@
 This file starts at v1.2.0; earlier releases (v1.1.0, v1.1.1) are described
 in their GitHub release notes.
 
+## v1.2.1 — 2026-12-19
+
+### Changed
+
+- Dependencies, for published advisories: Apache Thrift v0.24.0 (through
+  the Parquet writer), golang.org/x/net v0.64.0, gRPC v1.83.2,
+  golang.org/x/crypto v0.60.0 and golang.org/x/sys v0.50.0. No change in
+  behaviour.
+
 ## v1.2.0 — 2026-12-14
 
 ### Fix: OCCURS DEPENDING ON in Avro, CSV, JSON and JSONL
