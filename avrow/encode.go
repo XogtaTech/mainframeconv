@@ -2,6 +2,7 @@ package avrow
 
 import (
 	"fmt"
+	"math"
 	"math/big"
 
 	"github.com/xogtatech/gomainframe/canon"
@@ -183,6 +184,9 @@ func encodeElemDirect(dst []byte, fe *fieldEnc, rec []byte, at int,
 			cs = decode.ASCII
 		}
 		v, err := decodeIntegerCell(n, cell, cs)
+		if err == nil {
+			err = fitsKind(n, v, fe.f.kind)
+		}
 		if err != nil {
 			if opt.OnFieldErrorNull {
 				return appendUnionIndex(dst, branchNull), nil
@@ -192,7 +196,7 @@ func encodeElemDirect(dst []byte, fe *fieldEnc, rec []byte, at int,
 		dst = appendUnionIndex(dst, branchValue)
 		switch fe.f.kind {
 		case kindInt:
-			return appendInt(dst, int32(v.Int64())), nil
+			return appendInt(dst, int32(v.Int64())), nil // #nosec G115 -- fitsKind checked the range
 		case kindLong:
 			return appendLong(dst, v.Int64()), nil
 		default:
@@ -202,6 +206,29 @@ func encodeElemDirect(dst []byte, fe *fieldEnc, rec []byte, at int,
 		}
 	}
 	return dst, fmt.Errorf("avrow: unsupported kind %d in the direct encoder", fe.f.kind)
+}
+
+// fitsKind refuses a value its Avro int or long cannot hold.
+func fitsKind(n *copybook.Node, v *big.Int, kind avroKind) error {
+	switch kind {
+	case kindInt:
+		if !v.IsInt64() || v.Int64() < math.MinInt32 || v.Int64() > math.MaxInt32 {
+			return overflowError(n, v, "int")
+		}
+	case kindLong:
+		if !v.IsInt64() {
+			return overflowError(n, v, "long")
+		}
+	}
+	return nil
+}
+
+// overflowError refuses a value wider than its field's type, which follows
+// the PICTURE (a COMP-5 item's, its storage): it is never wrapped into a
+// different number.
+func overflowError(n *copybook.Node, v *big.Int, typ string) error {
+	return fmt.Errorf("avrow: field %q: the value %s does not fit its Avro %s: it has more digits than its PICTURE "+
+		"allows (a COMP field written under TRUNC(BIN)? declare it COMP-5, which holds its whole storage)", n.Name, v, typ)
 }
 
 // decodeIntegerCell mirrors parquetw.decodeInteger exactly, so the two writers

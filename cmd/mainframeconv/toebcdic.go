@@ -126,7 +126,7 @@ func runToEBCDIC(schemaPath string, isLoadcard bool, dataPath, outPath string, c
 		if err != nil {
 			return rep.Records, err
 		}
-		if err := os.WriteFile(*reportPath, append(b, '\n'), 0o644); err != nil {
+		if err := os.WriteFile(*reportPath, append(b, '\n'), 0o640); err != nil { // #nosec G306 -- 0640 like every output: the report's control sums come from the data, so not world-readable; group-readable by intent
 			return rep.Records, err
 		}
 	}

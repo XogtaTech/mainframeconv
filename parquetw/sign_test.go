@@ -4,7 +4,7 @@ import (
 	"bytes"
 	"context"
 	"fmt"
-	"math/rand"
+	"math/rand" // nosemgrep: go.lang.security.audit.crypto.math_random.math-random-used -- test only: seeded random data for reproducible tests
 	"testing"
 
 	"github.com/apache/arrow-go/v18/arrow"

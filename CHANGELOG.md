@@ -3,6 +3,26 @@
 This file starts at v1.2.0; earlier releases (v1.1.0, v1.1.1) are described
 in their GitHub release notes.
 
+## Unreleased
+
+### Integers are never wrapped
+
+- **`COMP-5` is typed for its storage.** A `COMP-5` item holds its whole
+  binary range, not its PICTURE's digits, but its Parquet and Avro type
+  followed the digits: `PIC 9(9) COMP-5` was `int32`, so 4,294,967,295 was
+  written as -1. It is now `int64` (Avro `long`); `PIC 9(18) COMP-5` is
+  `decimal128(20, 0)` (Avro `decimal`). Signed `COMP-5` up to 4 bytes stays
+  `int32`.
+- **A value past its column is refused.** A `COMP`, `COMP-4` or `BINARY`
+  value with more digits than its PICTURE allows (data written under
+  `TRUNC(BIN)`) that does not fit its `int32` or `int64` column was wrapped
+  into a different number on both the column and record paths; it is now an
+  error naming the field, under the field-error policy like any other.
+- The column path hands a block whose text could pass Arrow's 2 GiB string
+  offsets to the general path instead of building it.
+- `to-ebcdic -report` writes its report 0640, like every output: its control
+  sums come from the data.
+
 ## v1.3.0 — 2026-12-19
 
 ### Platform floor: Cloudera Base on premises 7.3.1 SP3

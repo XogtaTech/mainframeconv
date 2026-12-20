@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"encoding/binary"
 	"io"
+	"math"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -96,7 +97,7 @@ type flatCol struct {
 // block takes the record path instead.
 var littleEndianHost = func() bool {
 	x := uint16(1)
-	return *(*byte)(unsafe.Pointer(&x)) == 1
+	return *(*byte)(unsafe.Pointer(&x)) == 1 // #nosec G103 -- reads the host's byte order from a local uint16
 }()
 
 // FlatPlan decodes blocks of whole records column by column.
@@ -133,7 +134,7 @@ func buildTextTab(raw *encoding.Decoder, policy encoding.TrimPolicy) textTab {
 		for i := 0; i < len(s); i++ {
 			w |= uint32(s[i]) << (8 * i)
 		}
-		t.lut[b], t.nb[b] = w, uint8(len(s))
+		t.lut[b], t.nb[b] = w, uint8(len(s)) // #nosec G115 -- a decoded rune is at most 4 bytes
 		t.pad[b] = s == " " || s == "\x00"
 		if len(s) > t.maxnb {
 			t.maxnb = len(s)
@@ -292,8 +293,11 @@ func (p *FlatPlan) DecodeBlock(buf []byte, n int, sc *Scratch) (rec arrow.Record
 		var good bool
 		switch c.kind {
 		case kText:
-			a = p.textColumn(c, buf, n)
-			good = true
+			// Arrow strings have int32 offsets: a block whose text could
+			// pass 2 GiB is left to the general path.
+			if good = n*c.ln*p.tt.maxnb <= math.MaxInt32; good {
+				a = p.textColumn(c, buf, n)
+			}
 		case kZoned, kPacked, kBinary:
 			a, good = p.numColumn(c, buf, n, sc)
 		default:
@@ -328,14 +332,14 @@ func bytesOf[T any](s []T) []byte {
 		return nil
 	}
 	var z T
-	return unsafe.Slice((*byte)(unsafe.Pointer(&s[0])), len(s)*int(unsafe.Sizeof(z)))
+	return unsafe.Slice((*byte)(unsafe.Pointer(&s[0])), len(s)*int(unsafe.Sizeof(z))) // #nosec G103 -- reinterprets a slice of fixed-width numbers as its bytes for Arrow, length scaled by the element size
 }
 
 func view[T any](b []byte, n int) []T {
 	if n == 0 {
 		return nil
 	}
-	return unsafe.Slice((*T)(unsafe.Pointer(&b[0])), n)
+	return unsafe.Slice((*T)(unsafe.Pointer(&b[0])), n) // #nosec G103 -- reinterprets a pooled, aligned buffer of n elements as a typed slice for Arrow
 }
 
 // colPool recycles the large column buffers of decoded blocks. Allocating
@@ -450,10 +454,10 @@ func (p *FlatPlan) textColumn(c *flatCol, buf []byte, n int) arrow.Array {
 			}
 			dst := data[pos : pos+hi-lo]
 			for j, b := range cell[lo:hi] {
-				dst[j] = byte(t.lut[b])
+				dst[j] = byte(t.lut[b]) // #nosec G115 -- this path is the single-byte table: every entry is below 256
 			}
 			pos += hi - lo
-			offs[i+1] = int32(pos)
+			offs[i+1] = int32(pos) // #nosec G115 -- DecodeBlock sends a block whose text could pass 2 GiB to the general path
 		}
 	} else {
 		for i := 0; i < n; i++ {
@@ -544,6 +548,9 @@ func (p *FlatPlan) numColumn(c *flatCol, buf []byte, n int, sc *Scratch) (arrow.
 	case kBinary:
 		binaryKernel(buf, p.stride, c.off, c.ln, n, c.signed, c.littleEndian, vals)
 	}
+	if !bad {
+		bad = !fitsColumn(c, vals)
+	}
 	if bad {
 		if raw != nil {
 			colPool.Free(raw)
@@ -557,20 +564,20 @@ func (p *FlatPlan) numColumn(c *flatCol, buf []byte, n int, sc *Scratch) (arrow.
 		ob := pbuf(n * 4)
 		o := view[int32](ob, n)
 		for i, v := range vals {
-			o[i] = int32(v)
+			o[i] = int32(v) // #nosec G115 -- fitsColumn checked the range
 		}
 		return makeArray(c.dtype, n, wrap(ob, n*4)), true
 	default:
 		o := pbuf(n * 16)
 		if c.unsigned8 {
 			for i, v := range vals {
-				binary.LittleEndian.PutUint64(o[i*16:], uint64(v))
+				binary.LittleEndian.PutUint64(o[i*16:], uint64(v)) // #nosec G115 -- an unsigned 8-byte value's bits, the low word of its decimal128
 				binary.LittleEndian.PutUint64(o[i*16+8:], 0)
 			}
 		} else {
 			for i, v := range vals {
-				binary.LittleEndian.PutUint64(o[i*16:], uint64(v))
-				binary.LittleEndian.PutUint64(o[i*16+8:], uint64(v>>63))
+				binary.LittleEndian.PutUint64(o[i*16:], uint64(v))       // #nosec G115 -- the int64's two's-complement bits, the low word of its decimal128
+				binary.LittleEndian.PutUint64(o[i*16+8:], uint64(v>>63)) // #nosec G115 -- sign extension into the high word of the decimal128
 			}
 		}
 		return makeArray(c.dtype, n, wrap(o, n*16)), true
@@ -704,6 +711,27 @@ func packedKernel(buf []byte, stride, off, ln, n int, signed, unsignedPacked boo
 }
 
 // binaryKernel mirrors DecodeBinaryEndian for widths of one to eight bytes.
+// fitsColumn says every value fits c's column. A value that does not — an
+// unsigned 8-byte binary past int64, or one past int32 in an int32 column —
+// sends the batch to the general path, which names the field and refuses it.
+func fitsColumn(c *flatCol, vals []int64) bool {
+	switch {
+	case c.out == outInt32:
+		for _, v := range vals {
+			if v < math.MinInt32 || v > math.MaxInt32 {
+				return false
+			}
+		}
+	case c.out == outInt64 && c.unsigned8:
+		for _, v := range vals {
+			if v < 0 { // the top bit was set: past int64
+				return false
+			}
+		}
+	}
+	return true
+}
+
 func binaryKernel(buf []byte, stride, off, ln, n int, signed, little bool, dst []int64) {
 	shift := uint(64 - 8*ln)
 	for i := 0; i < n; i++ {
@@ -720,7 +748,7 @@ func binaryKernel(buf []byte, stride, off, ln, n int, signed, little bool, dst [
 			}
 		}
 		if signed {
-			dst[i] = int64(u<<shift) >> shift
+			dst[i] = int64(u<<shift) >> shift // #nosec G115 -- sign extension of a big- or little-endian binary field of ln bytes
 		} else {
 			dst[i] = int64(u)
 		}

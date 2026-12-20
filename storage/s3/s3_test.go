@@ -69,13 +69,13 @@ func (s *stubS3) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				}
 				w.Header().Set("Content-Length", strconv.Itoa(end-start+1))
 				w.WriteHeader(http.StatusPartialContent)
-				_, _ = w.Write(obj[start : end+1])
+				_, _ = w.Write(obj[start : end+1]) // nosemgrep: go.lang.security.audit.xss.no-direct-write-to-responsewriter.no-direct-write-to-responsewriter -- test only: a fake S3 server returning object bytes
 				return
 			}
 		}
 		w.Header().Set("Content-Length", strconv.Itoa(len(obj)))
 		w.WriteHeader(http.StatusOK)
-		_, _ = w.Write(obj)
+		_, _ = w.Write(obj) // nosemgrep: go.lang.security.audit.xss.no-direct-write-to-responsewriter.no-direct-write-to-responsewriter -- test only: a fake S3 server returning object bytes
 	default:
 		w.WriteHeader(http.StatusMethodNotAllowed)
 	}

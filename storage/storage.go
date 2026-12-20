@@ -312,7 +312,7 @@ func localPath(ref string) string {
 // world-readable. Chmod as well as create mode, so a path that already existed
 // with looser permissions is tightened rather than left as-is.
 func createLocal(path string) (io.WriteCloser, error) {
-	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o640)
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o640) // #nosec G302 G304 -- the output path the operator gave; 0640 by design (never world-readable, group-readable for the pipeline)
 	if err != nil {
 		return nil, err
 	}
@@ -333,7 +333,7 @@ func (l *localReaderAt) Close() error                            { return l.f.Cl
 func (l *localReaderAt) Size() int64                             { return l.size }
 
 func openLocalAt(path string) (ReaderAtCloser, error) {
-	f, err := os.Open(path)
+	f, err := os.Open(path) // #nosec G304 -- the input path the operator gave
 	if err != nil {
 		return nil, err
 	}

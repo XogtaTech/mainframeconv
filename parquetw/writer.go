@@ -4,6 +4,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"io"
+	"math"
 	"math/big"
 	"strings"
 
@@ -639,13 +640,19 @@ func appendScalarStrict(b array.Builder, n *copybook.Node, cell []byte, dec *enc
 		if err != nil {
 			return err
 		}
-		bb.Append(int32(v.Int64()))
+		if !fitsInt(v, 32) {
+			return overflowError(n, v, "int32")
+		}
+		bb.Append(int32(v.Int64())) // #nosec G115 -- fitsInt checked the range
 		return nil
 
 	case *array.Int64Builder:
 		v, err := decodeInteger(n, cell, bhv.StrictOverpunch, zonedCharset(dec))
 		if err != nil {
 			return err
+		}
+		if !fitsInt(v, 64) {
+			return overflowError(n, v, "int64")
 		}
 		bb.Append(v.Int64())
 		return nil
@@ -746,6 +753,20 @@ func decodeInteger(n *copybook.Node, cell []byte, strict bool, cs decode.Charset
 // canonFieldError wraps a field decode error exactly as canon does (its
 // decodeScalarPolicy), so a strict_sign_overpunch rejection reads the same
 // here as in the canon-backed formats.
+// fitsInt says v fits a signed integer of that many bits.
+func fitsInt(v *big.Int, bits int) bool {
+	return v.IsInt64() && (bits == 64 || (v.Int64() >= math.MinInt32 && v.Int64() <= math.MaxInt32))
+}
+
+// overflowError refuses a value wider than its column. The column's type
+// follows the PICTURE (a COMP-5 item's, its storage), so this is a value the
+// PICTURE does not allow — say a COMP field written under TRUNC(BIN). It is
+// never wrapped into a different number.
+func overflowError(n *copybook.Node, v *big.Int, typ string) error {
+	return canonFieldError(n, fmt.Errorf("the value %s does not fit the field's %s column: it has more digits than "+
+		"its PICTURE allows (a COMP field written under TRUNC(BIN)? declare it COMP-5, which holds its whole storage)", v, typ))
+}
+
 func canonFieldError(n *copybook.Node, err error) error {
 	return fmt.Errorf("canon: field %q (offset %d, %d bytes): %w", n.Name, n.Offset, n.ElemLen, err)
 }
