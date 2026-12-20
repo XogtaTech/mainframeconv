@@ -22,6 +22,9 @@ in their GitHub release notes.
   offsets to the general path instead of building it.
 - `to-ebcdic -report` writes its report 0640, like every output: its control
   sums come from the data.
+- A decimal scale too large for an `int32` is refused like any other scale
+  Parquet cannot declare. Narrowing it wrapped it first, so a PICTURE scale
+  of 2^32+1 became a valid-looking `decimal(38,1)`.
 
 ## v1.3.0 — 2026-12-19
 

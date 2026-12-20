@@ -1,6 +1,7 @@
 package avrow
 
 import (
+	"encoding/binary"
 	"fmt"
 	"math"
 	"math/big"
@@ -35,9 +36,9 @@ import (
 // appendLong writes a zig-zag variable-length integer. Zig-zag maps signed to
 // unsigned so that small negatives stay short: -1 becomes 1, 1 becomes 2.
 func appendLong(dst []byte, v int64) []byte {
-	u := uint64(v<<1) ^ uint64(v>>63) // #nosec G115 -- Avro zigzag encoding: the int64's two's-complement bits, by the spec
+	u := uint64(v<<1) ^ uint64(v>>63) // #nosec G115 -- Avro's zigzag encoding reinterprets the int64's two's-complement bits as unsigned, by the spec
 	for u&^0x7F != 0 {
-		dst = append(dst, byte(u&0x7F|0x80)) // #nosec G115 -- varint byte packing: the low 7 bits
+		dst = append(dst, byte(u&0x7F|0x80)) // #nosec G115 -- u&0x7F|0x80 is at most 0xFF, one varint byte
 		u >>= 7
 	}
 	return append(dst, byte(u))
@@ -66,13 +67,12 @@ func appendString(dst []byte, s string) []byte {
 
 func appendFloat(dst []byte, f float32) []byte {
 	u := math.Float32bits(f)
-	return append(dst, byte(u), byte(u>>8), byte(u>>16), byte(u>>24)) // #nosec G115 -- little-endian byte packing of the float's bits
+	return binary.LittleEndian.AppendUint32(dst, u)
 }
 
 func appendDouble(dst []byte, f float64) []byte {
 	u := math.Float64bits(f)
-	return append(dst, byte(u), byte(u>>8), byte(u>>16), byte(u>>24), // #nosec G115 -- little-endian byte packing of the double's bits
-		byte(u>>32), byte(u>>40), byte(u>>48), byte(u>>56)) // #nosec G115 -- little-endian byte packing of the double's bits
+	return binary.LittleEndian.AppendUint64(dst, u)
 }
 
 // appendUnionIndex selects a branch. Every nullable field in a derived schema

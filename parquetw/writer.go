@@ -421,8 +421,7 @@ func (w *Writer) finishRecord(rec []byte, segID string) error {
 		next++
 	}
 	if len(w.added) > 0 {
-		var err error
-		if next, err = appendAdded(w.rb, w.added, next); err != nil {
+		if _, err := appendAdded(w.rb, w.added, next); err != nil {
 			return err
 		}
 	}
