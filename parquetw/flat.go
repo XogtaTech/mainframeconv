@@ -134,7 +134,7 @@ func buildTextTab(raw *encoding.Decoder, policy encoding.TrimPolicy) textTab {
 		for i := 0; i < len(s); i++ {
 			w |= uint32(s[i]) << (8 * i)
 		}
-		t.lut[b], t.nb[b] = w, uint8(len(s)) // #nosec G115 -- a decoded rune is at most 4 bytes
+		t.lut[b], t.nb[b] = w, uint8(len(s)) // #nosec G115 -- len(s) is 1..4 here: other lengths took the continue above
 		t.pad[b] = s == " " || s == "\x00"
 		if len(s) > t.maxnb {
 			t.maxnb = len(s)
@@ -327,19 +327,11 @@ func (p *FlatPlan) genericColumn(c *flatCol, buf []byte, n int) (arrow.Array, bo
 	return b.NewArray(), true
 }
 
-func bytesOf[T any](s []T) []byte {
-	if len(s) == 0 {
-		return nil
-	}
-	var z T
-	return unsafe.Slice((*byte)(unsafe.Pointer(&s[0])), len(s)*int(unsafe.Sizeof(z))) // #nosec G103 -- reinterprets a slice of fixed-width numbers as its bytes for Arrow, length scaled by the element size
-}
-
 func view[T any](b []byte, n int) []T {
 	if n == 0 {
 		return nil
 	}
-	return unsafe.Slice((*T)(unsafe.Pointer(&b[0])), n) // #nosec G103 -- reinterprets a pooled, aligned buffer of n elements as a typed slice for Arrow
+	return unsafe.Slice((*T)(unsafe.Pointer(&b[0])), n) // #nosec G103 -- b is from pbuf (a Go heap allocation of at least 4 KiB, so word-aligned) and every caller sizes it as n*sizeof(T) or more
 }
 
 // colPool recycles the large column buffers of decoded blocks. Allocating
@@ -454,10 +446,10 @@ func (p *FlatPlan) textColumn(c *flatCol, buf []byte, n int) arrow.Array {
 			}
 			dst := data[pos : pos+hi-lo]
 			for j, b := range cell[lo:hi] {
-				dst[j] = byte(t.lut[b]) // #nosec G115 -- this path is the single-byte table: every entry is below 256
+				dst[j] = byte(t.lut[b]) // #nosec G115 -- t.single means maxnb == 1, so every lut entry is one UTF-8 byte, below 256
 			}
 			pos += hi - lo
-			offs[i+1] = int32(pos) // #nosec G115 -- DecodeBlock sends a block whose text could pass 2 GiB to the general path
+			offs[i+1] = int32(pos) // #nosec G115 -- pos <= n*ln*maxnb, which DecodeBlock checks is <= MaxInt32 before choosing this path
 		}
 	} else {
 		for i := 0; i < n; i++ {
@@ -564,7 +556,7 @@ func (p *FlatPlan) numColumn(c *flatCol, buf []byte, n int, sc *Scratch) (arrow.
 		ob := pbuf(n * 4)
 		o := view[int32](ob, n)
 		for i, v := range vals {
-			o[i] = int32(v) // #nosec G115 -- fitsColumn checked the range
+			o[i] = int32(v) // #nosec G115 -- outInt32 columns reach here only when fitsColumn found every value within int32
 		}
 		return makeArray(c.dtype, n, wrap(ob, n*4)), true
 	default:

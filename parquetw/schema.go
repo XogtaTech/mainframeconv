@@ -243,8 +243,11 @@ func dataTypeFor(n *copybook.Node, strictDecimal, displayString bool) arrow.Data
 	if bits > 0 {
 		effDigits = max(effDigits, bitsDigits(bits)+p.ScaleUp)
 	}
-	precision := int32(min(max(effDigits, p.Scale), 38)) // #nosec G115 -- capped at 38; decimal128's ceiling (wider values are rare in COBOL)
-	scale := int32(p.Scale)                              // #nosec G115 -- a PICTURE's scale, a few dozen digits at most; past 38 the writer refuses it
+	precision := int32(min(max(effDigits, p.Scale), 38)) // #nosec G115 -- min(..., 38) caps it at decimal128's 38 digits and PICTURE digit counts are non-negative, so 0..38
+	// Clamped to -1..39 before narrowing so a huge scale cannot wrap into a
+	// small valid-looking one: anything outside 0..38 stays outside, and
+	// checkDecimals refuses it with the field's name.
+	scale := int32(min(max(p.Scale, -1), 39)) // #nosec G115 -- clamped to -1..39 on this line
 	if p.Scale > 0 {
 		return &arrow.Decimal128Type{Precision: precision, Scale: scale}
 	}

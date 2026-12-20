@@ -28,8 +28,6 @@ const strictCopybook = `
            05  L     PIC S9(3) SIGN LEADING.
 `
 
-const strictRecLen = 4 + 3 + 3 + 3
-
 // strictCases are the U/S/L bytes of each kind of record: what lenient decoding
 // reads them as, and whether strict decoding rejects them.
 var strictCases = []struct {
