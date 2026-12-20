@@ -3,6 +3,7 @@ package avrow
 import (
 	"fmt"
 	"io"
+	"math"
 	"math/big"
 	"strings"
 
@@ -299,7 +300,10 @@ func encodeValueInto(f *encField, fb *fieldBuf, v any) (any, error) {
 		if err != nil {
 			return nil, err
 		}
-		fb.wrap[branch] = int32(n)
+		if n < math.MinInt32 || n > math.MaxInt32 {
+			return nil, fmt.Errorf("avrow: %d does not fit an Avro int", n)
+		}
+		fb.wrap[branch] = int32(n) // #nosec G115 -- range checked above
 		return fb.wrap, nil
 
 	case kindLong:

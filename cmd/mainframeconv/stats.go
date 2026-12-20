@@ -59,7 +59,7 @@ func (s *runStats) report(w io.Writer) {
 		fmt.Fprintf(&b, " — %s rec/s", humanCount(int64(float64(s.records)/secs)))
 	}
 	if n, ok := inputSize(s.dataPath); ok {
-		fmt.Fprintf(&b, ", %s read", humanBytes(uint64(n)))
+		fmt.Fprintf(&b, ", %s read", humanBytes(uint64(n))) // #nosec G115 -- a file size, never negative
 		if secs > 0 {
 			fmt.Fprintf(&b, " (%s/s)", humanBytes(uint64(float64(n)/secs)))
 		}

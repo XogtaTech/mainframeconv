@@ -313,6 +313,14 @@ native nested objects in JSON.
 - alphanumeric / DBCS / report-edited → `string`
 - numeric, scale 0, ≤9 digits → `int32`; ≤18 → `int64`; wider → `decimal128`
 - numeric, scale >0 → `decimal128(digits, scale)`
+- `COMP-5` holds its whole storage, not its PICTURE's digits, and is typed
+  for it: `PIC 9(9) COMP-5` (up to 4,294,967,295) → `int64`,
+  `PIC 9(18) COMP-5` → `decimal128(20, 0)`; signed items up to 4 bytes stay
+  `int32`. Avro follows the same rule (`int`, `long`, `decimal`).
+- A `COMP`/`COMP-4`/`BINARY` value with more digits than its PICTURE (data
+  written under `TRUNC(BIN)`) that does not fit its column is refused with the
+  field's name, never wrapped into another number; declare such a field
+  `COMP-5`.
 - `COMP-1` / `COMP-2` → `float32` / `float64`
 - COBOL `NAME-LIKE-THIS` → `name_like_this` (snake_case) column names
 

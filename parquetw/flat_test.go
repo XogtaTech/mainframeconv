@@ -5,7 +5,7 @@ import (
 	"context"
 	"io"
 	"math/big"
-	"math/rand"
+	"math/rand" // nosemgrep: go.lang.security.audit.crypto.math_random.math-random-used -- test only: seeded random data for reproducible tests
 	"testing"
 
 	"github.com/apache/arrow-go/v18/arrow"
@@ -310,6 +310,16 @@ func fillCell(r *rand.Rand, c *copybook.Node, cell []byte, badRate float64) {
 			for i := range cell {
 				cell[i] = []byte{0, 0xFF}[r.Intn(2)]
 			}
+		}
+		if !c.Pic.Signed && len(cell) == 8 && !c.NativeBinary {
+			// PIC 9(18) COMP holds at most 18 digits, below 2^63: a value
+			// past int64 is one its PICTURE refuses (the bad-rate path
+			// still makes some, which both writers refuse).
+			top := 0
+			if c.BinaryLittleEndian {
+				top = 7
+			}
+			cell[top] &= 0x7F
 		}
 	}
 }

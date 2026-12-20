@@ -10,6 +10,7 @@ package avrow
 import (
 	"encoding/json"
 	"fmt"
+	"math"
 	"strings"
 
 	"github.com/xogtatech/gomainframe/copybook"
@@ -198,13 +199,41 @@ func typeFor(n *copybook.Node, names *nameSet, strictDecimal, displayString bool
 
 	// Trailing-P scaling widens the effective integer.
 	digits := p.Digits + p.ScaleUp
-	if p.Scale > 0 || strictDecimal || digits > 18 {
+	// COMP-5 holds its storage's whole range: the type must too.
+	bits := nativeBits(n)
+	if bits > 0 {
+		digits = max(digits, bitsDigits(bits)+p.ScaleUp)
+		if p.ScaleUp > 0 || bits > 63 {
+			return decimalField(digits, p.Scale)
+		}
+	}
+	if p.Scale > 0 || strictDecimal || (bits == 0 && digits > 18) {
 		return decimalField(digits, p.Scale)
 	}
-	if digits <= 9 {
+	if (bits > 0 && bits <= 31) || (bits == 0 && digits <= 9) {
 		return encField{kind: kindInt, branch: "int"}, "int"
 	}
 	return encField{kind: kindLong, branch: "long"}, "long"
+}
+
+// nativeBits is the number of magnitude bits a COMP-5 item's storage holds,
+// or 0 for any other item. COMP-5 ranges over its whole storage, not its
+// PICTURE's digits: PIC 9(9) COMP-5 holds up to 4,294,967,295, which no
+// int32 can. COMP, COMP-4 and BINARY follow their PICTURE (TRUNC(STD)).
+func nativeBits(n *copybook.Node) int {
+	if n.Usage != copybook.Binary || !n.NativeBinary || n.Pic == nil {
+		return 0
+	}
+	bits := 8 * copybook.BinaryWidth(n.Pic.Digits)
+	if n.Pic.Signed {
+		bits--
+	}
+	return bits
+}
+
+// bitsDigits is the decimal digits a magnitude of that many bits can need.
+func bitsDigits(bits int) int {
+	return int(math.Ceil(float64(bits) * math.Log10(2)))
 }
 
 func decimalField(precision, scale int) (encField, any) {

@@ -2,6 +2,7 @@ package parquetw
 
 import (
 	"fmt"
+	"math"
 	"strconv"
 	"strings"
 	"sync"
@@ -237,27 +238,47 @@ func dataTypeFor(n *copybook.Node, strictDecimal, displayString bool) arrow.Data
 	// zeros, so the scale (5) exceeds the stored digits (2); Parquet and Arrow
 	// need precision >= scale, and decimal(5,5) holds 0.00042 exactly.
 	effDigits := p.Digits + p.ScaleUp
-	precision := int32(effDigits)
-	if int32(p.Scale) > precision {
-		precision = int32(p.Scale)
+	// COMP-5 holds its storage's whole range: the type must too.
+	bits := nativeBits(n)
+	if bits > 0 {
+		effDigits = max(effDigits, bitsDigits(bits)+p.ScaleUp)
 	}
-	if precision > 38 {
-		precision = 38 // decimal128 ceiling; wider values are rare in COBOL
-	}
+	precision := int32(min(max(effDigits, p.Scale), 38)) // #nosec G115 -- capped at 38; decimal128's ceiling (wider values are rare in COBOL)
+	scale := int32(p.Scale)                              // #nosec G115 -- a PICTURE's scale, a few dozen digits at most; past 38 the writer refuses it
 	if p.Scale > 0 {
-		return &arrow.Decimal128Type{Precision: precision, Scale: int32(p.Scale)}
+		return &arrow.Decimal128Type{Precision: precision, Scale: scale}
 	}
 	if strictDecimal {
 		return &arrow.Decimal128Type{Precision: precision, Scale: 0}
 	}
 	switch {
-	case effDigits <= 9:
+	case bits > 0 && p.ScaleUp == 0 && bits <= 31, bits == 0 && effDigits <= 9:
 		return arrow.PrimitiveTypes.Int32
-	case effDigits <= 18:
+	case bits > 0 && p.ScaleUp == 0 && bits <= 63, bits == 0 && effDigits <= 18:
 		return arrow.PrimitiveTypes.Int64
 	default:
 		return &arrow.Decimal128Type{Precision: precision, Scale: 0}
 	}
+}
+
+// nativeBits is the number of magnitude bits a COMP-5 item's storage holds,
+// or 0 for any other item. COMP-5 ranges over its whole storage, not its
+// PICTURE's digits: PIC 9(9) COMP-5 holds up to 4,294,967,295, which no
+// int32 can. COMP, COMP-4 and BINARY follow their PICTURE (TRUNC(STD)).
+func nativeBits(n *copybook.Node) int {
+	if n.Usage != copybook.Binary || !n.NativeBinary || n.Pic == nil {
+		return 0
+	}
+	bits := 8 * copybook.BinaryWidth(n.Pic.Digits)
+	if n.Pic.Signed {
+		bits--
+	}
+	return bits
+}
+
+// bitsDigits is the decimal digits a magnitude of that many bits can need.
+func bitsDigits(bits int) int {
+	return int(math.Ceil(float64(bits) * math.Log10(2)))
 }
 
 // Sanitize converts COBOL hyphenated names into snake_case, which downstream
