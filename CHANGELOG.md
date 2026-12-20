@@ -5,6 +5,16 @@ in their GitHub release notes.
 
 ## Unreleased
 
+### DB2 VARGRAPHIC reads its length in characters
+
+- A DB2 VARGRAPHIC column's 2-byte length counts double-byte characters, not
+  bytes. The Parquet writer read it as bytes and kept half the value; Avro,
+  JSON, JSONL and CSV (through gomainframe's canon) ignored it and wrote the
+  prefix and the stale bytes past the value. All formats now write exactly
+  the characters the prefix names. gomainframe moves to the commit with the
+  fix (`v1.4.1-0.20261220210840-ee810af64872`), which also writes VARGRAPHIC
+  correctly in the reverse direction.
+
 ### Integers are never wrapped
 
 - **`COMP-5` is typed for its storage.** A `COMP-5` item holds its whole
