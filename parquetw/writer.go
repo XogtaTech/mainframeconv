@@ -578,8 +578,12 @@ func appendScalarStrict(b array.Builder, n *copybook.Node, cell []byte, dec *enc
 	switch bb := b.(type) {
 	case *array.StringBuilder:
 		// DB2 VARCHAR: 2-byte big-endian length prefix, then that many bytes.
+		// DB2 VARGRAPHIC: the prefix counts double-byte characters.
 		if n.VarLen == 2 && len(cell) >= 2 {
 			ln := int(cell[0])<<8 | int(cell[1])
+			if n.Pic != nil && n.Pic.Category == copybook.CatDBCS {
+				ln *= 2
+			}
 			if 2+ln <= len(cell) {
 				cell = cell[2 : 2+ln]
 			} else {
