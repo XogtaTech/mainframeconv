@@ -12,6 +12,8 @@ Everything below is a dependency, not a derivation.
 | `github.com/xogtatech/gomainframe` | v1.2.1-0.20261213154041-5adb5a8c40a1 (commit `5adb5a8`, after v1.2.0) | Apache-2.0 | copybook parsing, EBCDIC decode, record framing |
 | `github.com/apache/arrow-go/v18` | v18.0.0 | Apache-2.0 | Parquet writer |
 | `github.com/linkedin/goavro/v2` | v2.15.0 | Apache-2.0 | Avro object-container writer |
+| `github.com/xogtatech/avroguard` | v0.1.2-0.20261221212546-64a5161c9998 (commit `64a5161`, after v0.1.1) | Apache-2.0 | bounded Avro object-container reader (`-to-ebcdic`) |
+| `github.com/hamba/avro/v2` (replaced by `github.com/xogtatech/avro/v2`) | v2.31.0-artio.2 | MIT | Avro datum decoding under avroguard; the fork carries GO-2026-5046/5047/5048 |
 | `github.com/aws/aws-sdk-go-v2` | v1.43.5 | Apache-2.0 | S3 sink |
 | `github.com/aws/aws-sdk-go-v2/config` | v1.32.36 | Apache-2.0 | S3 sink |
 | `github.com/aws/aws-sdk-go-v2/credentials` | v1.19.35 | Apache-2.0 | S3 sink |
@@ -21,7 +23,7 @@ Everything below is a dependency, not a derivation.
 | `github.com/Azure/azure-sdk-for-go/sdk/storage/azblob` | v1.8.0 | MIT | ADLS sink |
 | `github.com/colinmarc/hdfs/v2` | v2.4.0 | MIT | HDFS source and sink |
 | `github.com/jcmturner/gokrb5/v8` | v8.4.4 | Apache-2.0 | Kerberos for HDFS |
-| `github.com/golang/snappy` | v0.0.4 | BSD-3-Clause | Avro snappy codec (arrow-go also uses it for Parquet) |
+| `github.com/golang/snappy` | v1.0.0 | BSD-3-Clause | Avro snappy codec (arrow-go also uses it for Parquet) |
 | `github.com/klauspost/compress` | v1.20.2 | BSD-3-Clause; some files Apache-2.0 or MIT | Avro zstd codec (arrow-go also uses it for Parquet) |
 
 Every one is a permissive licence — Apache-2.0, MIT or BSD-3-Clause. Nothing

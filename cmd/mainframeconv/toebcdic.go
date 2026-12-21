@@ -39,6 +39,8 @@ var (
 	unsignedSign  = flag.String("unsigned-sign", "F", "to-ebcdic: sign nibble of unsigned zoned and packed fields: F | C")
 	rejectUnknown = flag.Bool("reject-unknown", false, "to-ebcdic: an input column that names no copybook field is an error")
 	blockSize     = flag.Int("block-size", 0, "to-ebcdic: largest VB block in bytes, BDW included (0 = 32760)")
+	avroMaxRecs   = flag.Int64("avro-max-records", 0, "to-ebcdic: most records an Avro input may hold (0 = unlimited)")
+	avroMaxBytes  = flag.Int64("avro-max-bytes", 0, "to-ebcdic: most decompressed bytes an Avro input may hold (0 = unlimited)")
 	redefines     = redefineFlags{}
 )
 
@@ -77,6 +79,7 @@ func writeOptions() convert.WriteOptions {
 		RejectUnknown:  *rejectUnknown,
 		BlockSize:      *blockSize,
 		RedefineChoice: map[string]string(redefines),
+		AvroLimits:     convert.AvroLimits{MaxRecords: *avroMaxRecs, MaxTotalBytes: *avroMaxBytes},
 	}
 }
 

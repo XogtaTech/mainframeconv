@@ -20,7 +20,7 @@ import (
 	"github.com/apache/arrow-go/v18/arrow/memory"
 	"github.com/apache/arrow-go/v18/parquet/file"
 	"github.com/apache/arrow-go/v18/parquet/pqarrow"
-	"github.com/linkedin/goavro/v2"
+	"github.com/xogtatech/avroguard"
 
 	"github.com/xogtatech/gomainframe/canon"
 	"github.com/xogtatech/gomainframe/copybook"
@@ -49,7 +49,19 @@ type WriteOptions struct {
 	RejectUnknown  bool
 	BlockSize      int
 	RedefineChoice map[string]string
+	// AvroLimits bounds what an Avro input may make the reader do: block
+	// size, records per block and per file, total bytes, array and map
+	// elements, string and bytes length. A zero field takes avroguard's
+	// default; the file-wide record and byte totals are unlimited unless set.
+	AvroLimits AvroLimits
 }
+
+// AvroLimits are the feed limits on an Avro input; see avroguard.Limits.
+type AvroLimits = avroguard.Limits
+
+// ErrAvroLimit marks an Avro input refused for exceeding an AvroLimits bound
+// (as opposed to one that is malformed).
+var ErrAvroLimit = avroguard.ErrLimit
 
 // Report summarises a reverse run: how many records were written and the sum
 // of every numeric field, read back from the bytes written.
@@ -203,7 +215,7 @@ func RunToEBCDIC(schema string, isLoadcard bool, in io.Reader, out io.Writer, cf
 	case "parquet":
 		err = readParquet(in, sink)
 	case "avro":
-		err = readAvro(in, sink)
+		err = readAvro(in, sink, w.AvroLimits)
 	case "":
 		err = fmt.Errorf("convert: name the input format (csv, json, jsonl, parquet or avro); it cannot be told from the input name")
 	default:
@@ -416,18 +428,24 @@ func decimalString(v *big.Int, scale int) string {
 	return s
 }
 
-func readAvro(in io.Reader, sink func(map[string]any) error) error {
-	ocf, err := goavro.NewOCFReader(bufio.NewReader(in))
+// readAvro reads an Avro object container file through avroguard, which
+// parses the framing itself and checks every declared size and count against
+// lim before anything is allocated or handed to a decoder: a file is input,
+// and a 100-byte file claiming a gigabyte block or array is refused on the
+// claim.
+func readAvro(in io.Reader, sink func(map[string]any) error, lim AvroLimits) error {
+	dec, err := avroguard.NewDecoder(in, lim)
 	if err != nil {
 		return fmt.Errorf("convert: avro: %w", err)
 	}
+	defer dec.Close()
 	var schema any
-	if err := json.Unmarshal([]byte(ocf.Codec().Schema()), &schema); err != nil {
+	if err := json.Unmarshal(dec.Metadata()["avro.schema"], &schema); err != nil {
 		return fmt.Errorf("convert: avro schema: %w", err)
 	}
-	for ocf.Scan() {
-		v, err := ocf.Read()
-		if err != nil {
+	for dec.HasNext() {
+		var v any
+		if err := dec.Decode(&v); err != nil {
 			return fmt.Errorf("convert: avro: %w", err)
 		}
 		row, ok := unwrapAvro(v, schema).(map[string]any)
@@ -438,7 +456,10 @@ func readAvro(in io.Reader, sink func(map[string]any) error) error {
 			return err
 		}
 	}
-	return ocf.Err()
+	if err := dec.Error(); err != nil {
+		return fmt.Errorf("convert: avro: %w", err)
+	}
+	return nil
 }
 
 // unwrapAvro removes the union wrappers goavro puts on a union's value —
