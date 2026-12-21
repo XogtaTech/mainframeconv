@@ -3,6 +3,11 @@
 This file starts at v1.2.0; earlier releases (v1.1.0, v1.1.1) are described
 in their GitHub release notes.
 
+## Unreleased
+
+- CONTRIBUTING.md says what `ci/check.sh` needs from the network, and how to run
+  it air-gapped.
+
 ## v1.4.0 — 2026-12-21
 
 ### A plain-http `s3_endpoint` is warned and recorded; a malformed one is refused
