@@ -218,3 +218,30 @@ INTO TABLE S.T
 		t.Fatalf("%X %v", out.Bytes(), err)
 	}
 }
+
+// A plain-http s3_endpoint is recorded in the run report, not only printed.
+func TestToEBCDICReportRecordsPlainHTTPEndpoint(t *testing.T) {
+	cb := "01 R.\n 05 CUST-ID PIC 9(4).\n"
+	cfg := baseConfig("csv")
+	cfg.S3Endpoint = "http://minio.example:9000"
+	var out bytes.Buffer
+	rep, err := RunToEBCDIC(cb, false, strings.NewReader("cust_id\n1\n"), &out, cfg, WriteOptions{InputFormat: "csv"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rep.Warnings) != 1 || !strings.Contains(rep.Warnings[0], "plain http") {
+		t.Fatalf("report warnings %q", rep.Warnings)
+	}
+	js, err := json.Marshal(rep)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(js), `"warnings":["s3_endpoint http://minio.example:9000 is plain http`) {
+		t.Fatalf("report JSON %s", js)
+	}
+	var txt bytes.Buffer
+	rep.WriteText(&txt)
+	if !strings.Contains(txt.String(), "warning: s3_endpoint http://minio.example:9000") {
+		t.Fatalf("report text:\n%s", txt.String())
+	}
+}

@@ -594,6 +594,15 @@ mainframeconv -copybook cust.cpy -data s3://raw/cust.dat -out s3://curated/cust.
   -O s3_endpoint=https://minio.bank.internal -O s3_path_style=true -O s3_region=us-east-1
 ```
 
+`s3_endpoint` is a URL: `https://host[:port][/path]`. A store with no TLS can be
+given as `http://`; that is the store owner's choice, so it is accepted, but the
+run prints `warning: s3_endpoint … is plain http` to stderr and `-to-ebcdic`
+writes the same line into the `warnings` array of its `-report` JSON (library
+callers get it from `config.Config.Warnings()`). A value with no scheme, another
+scheme, no host, a query or fragment, or credentials in the URL
+(`https://key:secret@host`) is refused: credentials come from the SDK chain,
+never from an option.
+
 ## 8a. Getting the data off the mainframe
 
 mainframeconv converts bytes; it does not move them. Any transport that delivers

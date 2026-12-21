@@ -81,6 +81,11 @@ func s3Client(ctx context.Context, r s3Ref, cfg storage.Config) (*awss3.Client, 
 	}
 
 	endpoint := cfg.S3Endpoint
+	// Checked here as well as at option parsing, for library callers that
+	// build storage.Config directly.
+	if _, err := storage.CheckS3Endpoint(endpoint); err != nil {
+		return nil, err
+	}
 	pathStyle := cfg.S3PathStyle
 	if r.gcs && endpoint == "" {
 		endpoint = gcsInteropEndpoint

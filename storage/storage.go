@@ -424,3 +424,53 @@ func (u *PipeUploader) Close() error {
 	}
 	return u.err
 }
+
+// CheckS3Endpoint validates an s3_endpoint value and reports whether it is
+// plain http. The endpoint is the customer's object store, so its transport is
+// the customer's choice: http is accepted, and the caller warns and records it
+// (see Config.Warnings). What is never accepted is a value that is not an
+// endpoint: no scheme, a scheme other than http or https, no host, a query or
+// fragment the client would silently drop, or credentials in the URL — this
+// package never takes a secret as an option, and userinfo in an endpoint would
+// be one, readable from the process table and job logs. An empty value means
+// "the SDK's default endpoint" and is valid.
+func CheckS3Endpoint(raw string) (plaintext bool, err error) {
+	if raw == "" {
+		return false, nil
+	}
+	u, err := url.Parse(raw)
+	if err != nil {
+		return false, fmt.Errorf("storage: s3_endpoint is not a URL: %w", err)
+	}
+	switch strings.ToLower(u.Scheme) {
+	case "https":
+	case "http":
+		plaintext = true
+	case "":
+		return false, fmt.Errorf("storage: s3_endpoint %q has no scheme; give https://host[:port] (or http:// for a store that has no TLS)", raw)
+	default:
+		return false, fmt.Errorf("storage: s3_endpoint scheme %q is not http or https", u.Scheme)
+	}
+	if u.User != nil {
+		return false, errors.New("storage: s3_endpoint carries credentials in the URL; remove them and use the SDK credential chain (environment, shared config, instance or pod identity)")
+	}
+	if u.Hostname() == "" {
+		return false, fmt.Errorf("storage: s3_endpoint %q has no host", u.Redacted())
+	}
+	if u.Opaque != "" || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" {
+		return false, fmt.Errorf("storage: s3_endpoint %q may carry only scheme, host, port and path", u.Redacted())
+	}
+	return plaintext, nil
+}
+
+// Warnings lists the settings that weaken the transport of a run. They are
+// allowed — the store is the customer's and so is its TLS choice — but never
+// silent: the command prints them and writes them into its report, and a
+// library caller is expected to record them in its own evidence.
+func (c Config) Warnings() []string {
+	var w []string
+	if plain, err := CheckS3Endpoint(c.S3Endpoint); err == nil && plain {
+		w = append(w, fmt.Sprintf("s3_endpoint %s is plain http: object data travels unencrypted and the store's identity is not verified", c.S3Endpoint))
+	}
+	return w
+}

@@ -209,6 +209,10 @@ func main() {
 	if err != nil {
 		fatal(err)
 	}
+	// Allowed, because the store is the customer's, but never silent.
+	for _, w := range cfg.Warnings() {
+		fmt.Fprintf(os.Stderr, "warning: %s\n", w)
+	}
 
 	// Reverse mode: rows in, mainframe file out.
 	if *toEBCDIC {

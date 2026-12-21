@@ -18,6 +18,8 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+
+	"github.com/xogtatech/mainframeconv/storage"
 )
 
 // Config is the resolved, validated configuration.
@@ -340,6 +342,14 @@ func FromOptions(opts map[string]string) (Config, error) {
 // Pending returns the recognized-but-unimplemented options the caller set.
 func (c Config) Pending() []string { return c.pending }
 
+// Warnings lists the settings that weaken a run's transport — today an
+// s3_endpoint over plain http. The store is the customer's, so they are
+// allowed, but never silent: the command prints them and writes them into its
+// report, and a library caller should record them in its own evidence.
+func (c Config) Warnings() []string {
+	return storage.Config{S3Endpoint: c.S3Endpoint}.Warnings()
+}
+
 // RequireImplemented returns an error if any set option is not yet implemented.
 func (c Config) RequireImplemented() error {
 	if len(c.pending) == 0 {
@@ -443,7 +453,11 @@ func (c *Config) apply(key, val string) error {
 			}
 		}
 	case "s3_endpoint":
-		c.S3Endpoint = strings.TrimSpace(val)
+		ep := strings.TrimSpace(val)
+		if _, err := storage.CheckS3Endpoint(ep); err != nil {
+			return fmt.Errorf("config: %w", err)
+		}
+		c.S3Endpoint = ep
 	case "s3_region":
 		c.S3Region = strings.TrimSpace(val)
 	case "s3_path_style":

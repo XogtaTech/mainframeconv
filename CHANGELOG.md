@@ -5,6 +5,19 @@ in their GitHub release notes.
 
 ## Unreleased
 
+### A plain-http `s3_endpoint` is warned and recorded; a malformed one is refused
+
+- `-O s3_endpoint=http://…` was accepted without a word. It is still accepted
+  (the store is the customer's, and so is its TLS choice), but every run now
+  prints `warning: s3_endpoint … is plain http` to stderr, `-to-ebcdic`
+  records it in the `warnings` array of its report (text and `-report` JSON),
+  and `config.Config.Warnings()` / `storage.Config.Warnings()` expose it to
+  library callers for their own evidence.
+- An endpoint that is not one is refused when options are parsed and again by
+  the S3 client (for callers that build `storage.Config` directly): no scheme,
+  a scheme other than http/https, no host, a query or fragment, or
+  credentials in the URL. Credentials come from the SDK chain only.
+
 ### DB2 VARGRAPHIC reads its length in characters
 
 - A DB2 VARGRAPHIC column's 2-byte length counts double-byte characters, not
