@@ -53,10 +53,14 @@ type WriteOptions struct {
 
 // Report summarises a reverse run: how many records were written and the sum
 // of every numeric field, read back from the bytes written.
+// Warnings carries the run's transport warnings (config.Config.Warnings), so
+// a weakened setting such as a plain-http s3_endpoint is on the record and not
+// only on a terminal.
 type Report struct {
-	Records int64             `json:"records"`
-	Sums    map[string]string `json:"sums"`
-	order   []string
+	Records  int64             `json:"records"`
+	Sums     map[string]string `json:"sums"`
+	Warnings []string          `json:"warnings,omitempty"`
+	order    []string
 }
 
 // encodeOptionsFor maps the tool config and write policies onto the library's
@@ -210,6 +214,7 @@ func RunToEBCDIC(schema string, isLoadcard bool, in io.Reader, out io.Writer, cf
 	}
 	rep.flush()
 	rep.Records = enc.Records()
+	rep.Warnings = cfg.Warnings()
 	return rep.Report, err
 }
 
@@ -627,6 +632,9 @@ func (r *Report) Fields() []string {
 // WriteText prints the report as plain lines.
 func (r *Report) WriteText(w io.Writer) {
 	fmt.Fprintf(w, "records written: %d\n", r.Records)
+	for _, warn := range r.Warnings {
+		fmt.Fprintf(w, "warning: %s\n", warn)
+	}
 	fields := r.Fields()
 	if len(fields) == 0 {
 		return

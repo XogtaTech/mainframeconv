@@ -101,7 +101,7 @@ options say where a store is, never what the secret is:
 
 | Option | Status |
 |---|---|
-| `s3_endpoint`, `s3_region`, `s3_path_style` | yes |
+| `s3_endpoint`, `s3_region`, `s3_path_style` | yes (`s3_endpoint`: http(s) URL, no credentials; plain http warned and recorded) |
 | `azure_account` | yes |
 | `hdfs_namenodes`, `hdfs_user`, `hdfs_service_principal` | yes |
 | `kerberos_principal`, `kerberos_keytab`, `kerberos_ccache`, `kerberos_conf` | yes |
