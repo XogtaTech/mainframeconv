@@ -373,6 +373,13 @@ mainframeconv -to-ebcdic -copybook cust.cpy -data cust.parquet -out CUST.DAT \
   counter is set from the list's length.
 - **Input format** comes from the `-data` extension (`.csv`, `.json`,
   `.jsonl`/`.ndjson`, `.parquet`/`.pq`, `.avro`), or `-input-format`.
+- **Avro input is read through avroguard**, which parses the container
+  framing itself and checks every declared size and count before anything is
+  allocated: a block is at most 64 MiB stored and decompressed and 4,194,304
+  records, an array or map at most 4,194,304 elements, a string or bytes value
+  at most 16 MiB. A file that claims more is refused with the bound it broke.
+  `-avro-max-records` and `-avro-max-bytes` also bound the whole file
+  (default: unlimited); library callers set `WriteOptions.AvroLimits`.
 - **Output layout** uses the reading flags: `-codepage`, `-format fixed|rdw|bdw`,
   `-reclen`, and the `-O` framing options (`is_rdw_big_endian`,
   `rdw_adjustment`, `record_length_field`, ...), so a file written with a set

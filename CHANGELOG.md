@@ -5,6 +5,19 @@ in their GitHub release notes.
 
 ## Unreleased
 
+### Security
+
+- `-to-ebcdic` reads Avro input through avroguard instead of goavro. goavro
+  allocated whatever a file declared: a 108-byte file claiming a 1.5 GB block,
+  or an array claiming 100 million elements, made the reader allocate about
+  1.5 GB before failing. avroguard checks every declared block size, record
+  count, array and map element count and string or bytes length against its
+  limits before allocating, and refuses the file with the bound it broke
+  (`convert.ErrAvroLimit`); runs of empty blocks are bounded too. New `-avro-max-records` and `-avro-max-bytes`
+  bound the whole file; library callers set `WriteOptions.AvroLimits`.
+  hamba/avro, which avroguard decodes with, is replaced by the XogtaTech fork
+  that carries GO-2026-5046/5047/5048.
+
 - CONTRIBUTING.md says what `ci/check.sh` needs from the network, and how to run
   it air-gapped.
 
