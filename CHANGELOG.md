@@ -3,7 +3,7 @@
 This file starts at v1.2.0; earlier releases (v1.1.0, v1.1.1) are described
 in their GitHub release notes.
 
-## Unreleased
+## v1.4.0 — 2026-12-21
 
 ### A plain-http `s3_endpoint` is warned and recorded; a malformed one is refused
 
@@ -24,8 +24,8 @@ in their GitHub release notes.
   bytes. The Parquet writer read it as bytes and kept half the value; Avro,
   JSON, JSONL and CSV (through gomainframe's canon) ignored it and wrote the
   prefix and the stale bytes past the value. All formats now write exactly
-  the characters the prefix names. gomainframe moves to the commit with the
-  fix (`v1.4.1-0.20261220210840-ee810af64872`), which also writes VARGRAPHIC
+  the characters the prefix names. gomainframe moves to v1.4.1, the release
+  with the fix, which also writes VARGRAPHIC
   correctly in the reverse direction.
 
 ### Integers are never wrapped
