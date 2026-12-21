@@ -25,8 +25,8 @@ behaviour deliberately.
 > mainframeconv adds the output writers on top. To decode mainframe data into
 > your *own* pipeline instead of a file, import gomainframe directly.
 
-**Status:** the latest release is v1.3.0
-(`go install github.com/xogtatech/mainframeconv/cmd/mainframeconv@v1.3.0`);
+**Status:** the latest release is v1.4.0
+(`go install github.com/xogtatech/mainframeconv/cmd/mainframeconv@v1.4.0`);
 read CHANGELOG.md before moving between releases. The exported Go packages (`convert`, `config`, `parquetw`,
 `avrow`, `storage`) are consumed by other XogtaTech modules by release tag
 and changed compatibly. Security reports go to security@xogtatech.com
@@ -618,7 +618,7 @@ platform, tagged on [artio](https://github.com/xogtatech/artio): `v1.0.0`
 for GA, `v1.0.0.100` for its first service pack, `v1.0.0.101` for that
 service pack's first cumulative hotfix. Every artifact of one platform drop
 carries `<this repository's version>.<platform>.<service pack>-<build>`, the
-way Cloudera Runtime's hadoop-common `3.1.1.7.3.1.700-158` does: v1.3.0 in Artio 1.0.0 GA, build 1, is `1.3.0.1.0.0.0-1`.
+way Cloudera Runtime's hadoop-common `3.1.1.7.3.1.700-158` does: v1.4.0 in Artio 1.0.0 GA, build 1, is `1.4.0.1.0.0.0-1`.
 `mainframeconv -version` prints whatever `-ldflags "-X
 main.version=..."` stamps, that string included. The Go module's tags stay
 plain semver.
