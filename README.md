@@ -25,9 +25,11 @@ behaviour deliberately.
 > mainframeconv adds the output writers on top. To decode mainframe data into
 > your *own* pipeline instead of a file, import gomainframe directly.
 
-**Status:** the latest release is v1.4.0
-(`go install github.com/xogtatech/mainframeconv/cmd/mainframeconv@v1.4.0`);
-read CHANGELOG.md before moving between releases. The exported Go packages (`convert`, `config`, `parquetw`,
+**Status:** the latest release is v1.5.0. Install it from a checkout of the
+tag (`git clone --branch v1.5.0 https://github.com/xogtatech/mainframeconv &&
+cd mainframeconv && go install ./cmd/mainframeconv`): go.mod replaces
+hamba/avro with the XogtaTech fork that carries GO-2026-5046/5047/5048, and
+`go install …@version` refuses a module with a `replace`. Read CHANGELOG.md before moving between releases. The exported Go packages (`convert`, `config`, `parquetw`,
 `avrow`, `storage`) are consumed by other XogtaTech modules by release tag
 and changed compatibly. Security reports go to security@xogtatech.com
 ([SECURITY.md](SECURITY.md)).
@@ -564,9 +566,8 @@ tag:
 | `-tags no_s3` | all but `s3://` and `gs://` | 54.5 MB | | 40 | 553 |
 | `-tags nocloud` | none — local files and stdio | 43.3 MB | 28.8 MB | 22 | 422 |
 
-Measured on darwin/arm64 with go1.26.11. `go install
-github.com/xogtatech/mainframeconv/cmd/mainframeconv@main` gives the default
-build; add `-tags nocloud` to it, or `make build TAGS=nocloud`, for the slim
+Measured on darwin/arm64 with go1.26.11. `go install ./cmd/mainframeconv`
+in a checkout gives the default build; add `-tags nocloud` to it, or `make build TAGS=nocloud`, for the slim
 one. A URL whose backend a build left out is refused with an error that names
 the tag. `ci/check.sh` builds every variant and fails if `nocloud` links a
 cloud SDK.

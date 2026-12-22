@@ -9,10 +9,10 @@ Everything below is a dependency, not a derivation.
 
 | Module | Version | Licence | Used for |
 |---|---|---|---|
-| `github.com/xogtatech/gomainframe` | v1.2.1-0.20261213154041-5adb5a8c40a1 (commit `5adb5a8`, after v1.2.0) | Apache-2.0 | copybook parsing, EBCDIC decode, record framing |
+| `github.com/xogtatech/gomainframe` | v1.5.0 | Apache-2.0 | copybook parsing, EBCDIC decode, record framing |
 | `github.com/apache/arrow-go/v18` | v18.0.0 | Apache-2.0 | Parquet writer |
 | `github.com/linkedin/goavro/v2` | v2.15.0 | Apache-2.0 | Avro object-container writer |
-| `github.com/xogtatech/avroguard` | v0.1.2-0.20261221212546-64a5161c9998 (commit `64a5161`, after v0.1.1) | Apache-2.0 | bounded Avro object-container reader (`-to-ebcdic`) |
+| `github.com/xogtatech/avroguard` | v0.2.0 | Apache-2.0 | bounded Avro object-container reader (`-to-ebcdic`) |
 | `github.com/hamba/avro/v2` (replaced by `github.com/xogtatech/avro/v2`) | v2.31.0-artio.2 | MIT | Avro datum decoding under avroguard; the fork carries GO-2026-5046/5047/5048 |
 | `github.com/aws/aws-sdk-go-v2` | v1.43.5 | Apache-2.0 | S3 sink |
 | `github.com/aws/aws-sdk-go-v2/config` | v1.32.36 | Apache-2.0 | S3 sink |

@@ -3,7 +3,7 @@
 This file starts at v1.2.0; earlier releases (v1.1.0, v1.1.1) are described
 in their GitHub release notes.
 
-## Unreleased
+## v1.5.0 — 2026-12-21
 
 ### Security
 
@@ -20,6 +20,14 @@ in their GitHub release notes.
 
 - CONTRIBUTING.md says what `ci/check.sh` needs from the network, and how to run
   it air-gapped.
+
+### Changed
+
+- Dependencies at their releases: avroguard v0.2.0 (was the pseudo-version
+  at commit `64a5161`) and gomainframe v1.5.0, whose layout sizes are checked
+  and whose ODO counts must fit the record (D-03).
+- Install from a checkout of the tag (`go install ./cmd/mainframeconv`):
+  the hamba/avro `replace` makes `go install …@version` refuse the module.
 
 ## v1.4.0 — 2026-12-21
 
