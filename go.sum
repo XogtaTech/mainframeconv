@@ -150,10 +150,10 @@ github.com/stretchr/testify v1.8.0/go.mod h1:yNjHg4UonilssWZ8iaSj1OCr/vHnekPRkoO
 github.com/stretchr/testify v1.8.1/go.mod h1:w2LPCIKwWwSfY2zedu0+kehJoqGctiVI29o6fzry7u4=
 github.com/stretchr/testify v1.11.1 h1:7s2iGBzp5EwR7/aIZr8ao5+dra3wiQyKjjFuvgVKu7U=
 github.com/stretchr/testify v1.11.1/go.mod h1:wZwfW3scLgRK+23gO65QZefKpKQRnfz6sD981Nm4B6U=
-github.com/xogtatech/avro/v2 v2.31.0-artio.2 h1:5l62ppsf99WF7iaupy8AEuBVeNkwrH0OOVirhqmrSZA=
-github.com/xogtatech/avro/v2 v2.31.0-artio.2/go.mod h1:5l5EUuAqb1nYKfXcHqMTf3EsPiWqEsHf1dg0r3RBx/c=
-github.com/xogtatech/avroguard v0.2.0 h1:VbnG4GdncpbudAt1Jo7BAkCqCy62QpxdBfSvidCrfps=
-github.com/xogtatech/avroguard v0.2.0/go.mod h1:Ig4Kf2oPz6+CZeErTKHMyz/5C2swRB+JxaaEIotALSs=
+github.com/xogtatech/avro/v2 v2.32.0 h1:z6eso7gvZo2RzzKEd+tgv07nOSiFKxjsl99RRm+05OI=
+github.com/xogtatech/avro/v2 v2.32.0/go.mod h1:zpl41r1KTkYWhPB09MNIAwHDZBnJ+cZy2e1ct0eNYvY=
+github.com/xogtatech/avroguard v0.2.1 h1:JjVp5ZqQD0algUUf6J3JytgOlL1z+On9J5MUOz9cAMs=
+github.com/xogtatech/avroguard v0.2.1/go.mod h1:TLZIaUIyQ1VDARglhsJA1vWGpWvtWDEyOPKyTGHVVTM=
 github.com/xogtatech/gomainframe v1.5.0 h1:nGh+JqXDk2cO/44RoEY+84IpZt7ghmfSCgoaoFrDyDU=
 github.com/xogtatech/gomainframe v1.5.0/go.mod h1:gtBOOIaXj1RltWrdn71K2Fojh0C8DPomakuM/EV9Vus=
 github.com/xyproto/randomstring v1.0.5 h1:YtlWPoRdgMu3NZtP45drfy1GKoojuR7hmRcnhZqKjWU=

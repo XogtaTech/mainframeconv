@@ -3,6 +3,18 @@
 This file starts at v1.2.0; earlier releases (v1.1.0, v1.1.1) are described
 in their GitHub release notes.
 
+## v1.5.1 — 2026-12-22
+
+### Fixed
+
+- `go install github.com/xogtatech/mainframeconv/cmd/mainframeconv@v1.5.1`
+  works; it was checkout-only (iteration-17 low "avro replace blocks
+  `go install @version`"). go.mod no longer replaces hamba/avro: avroguard
+  v0.2.1 requires the XogtaTech fork under its own module path,
+  `github.com/xogtatech/avro/v2` v2.32.0, so every build of mainframeconv and
+  every module that requires it decodes Avro with the GO-2026-5046/5047/5048
+  fixes.
+
 ## v1.5.0 — 2026-12-21
 
 ### Security

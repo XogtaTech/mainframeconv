@@ -13,7 +13,7 @@ Everything below is a dependency, not a derivation.
 | `github.com/apache/arrow-go/v18` | v18.0.0 | Apache-2.0 | Parquet writer |
 | `github.com/linkedin/goavro/v2` | v2.15.0 | Apache-2.0 | Avro object-container writer |
 | `github.com/xogtatech/avroguard` | v0.2.0 | Apache-2.0 | bounded Avro object-container reader (`-to-ebcdic`) |
-| `github.com/hamba/avro/v2` (replaced by `github.com/xogtatech/avro/v2`) | v2.31.0-artio.2 | MIT | Avro datum decoding under avroguard; the fork carries GO-2026-5046/5047/5048 |
+| `github.com/xogtatech/avro/v2` (fork of `github.com/hamba/avro/v2`) | v2.32.0 | MIT | Avro datum decoding under avroguard; the fork carries GO-2026-5046/5047/5048 |
 | `github.com/aws/aws-sdk-go-v2` | v1.43.5 | Apache-2.0 | S3 sink |
 | `github.com/aws/aws-sdk-go-v2/config` | v1.32.36 | Apache-2.0 | S3 sink |
 | `github.com/aws/aws-sdk-go-v2/credentials` | v1.19.35 | Apache-2.0 | S3 sink |
